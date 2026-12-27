@@ -1,5 +1,6 @@
 import { BOOTS, SKIS, SUITS, WAXES, type Item } from './gear';
 import { NATIONS, writeSave, type Save } from './store';
+import type { Tilt, TiltMode } from './tilt';
 import type { Athlete, Gear, Weather } from './types';
 import type { JumpResult } from './physics';
 import type { Score } from './scoring';
@@ -85,22 +86,25 @@ export function table(title: string, rows: Row[], next: string, cb: () => void, 
   ui().innerHTML = `<div class="sheet"><header><h2>${title}</h2></header><div class="body"><table><thead><tr><th>Platz</th><th>Springer</th>${[...Array(rounds)].map((_, i) => `<th>${i + 1}. Weite</th>`).join('')}<th>Punkte</th></tr></thead><tbody>${rows.map((r, i) => `<tr class="${r.a.cpu ? '' : 'me'} p${i + 1}"><td>${i + 1}</td><td>${esc(r.a.name)} <small>${esc(r.a.nation)}</small></td>${[...Array(rounds)].map((_, k) => `<td>${r.dist[k] ? num(r.dist[k]) + ' m' : ''}</td>`).join('')}<td>${num(r.total)}</td></tr>`).join('')}</tbody></table></div><footer><button class="btn pri" data-n>${next}</button></footer></div>`;
   on('[data-n]', cb);
 }
-export function settings(s: Save, back: () => void, changed: (q: boolean) => void) {
+let tiltMsg = '';
+export function settings(s: Save, tilt: Tilt, back: () => void, changed: (q: boolean) => void) {
   const S = s.settings, draw = () => {
     ui().innerHTML = `<div class="sheet"><header><h2>Einstellungen</h2></header><div class="body"><div class="cols">
     <section><h3>Hilfe beim Fliegen</h3>${optList('assist', [{ id: '1', name: 'Viel', text: 'Der Springer balanciert fast allein' }, { id: '0.6', name: 'Mittel', text: 'Du korrigierst mit' }, { id: '0.2', name: 'Wenig', text: 'Alles hängt an dir' }], String(S.assist))}</section>
     <section><h3>Grafik</h3>${optList('quality', [{ id: 'auto', name: 'Automatisch', text: 'Passend zum Gerät' }, { id: 'low', name: 'Einfach', text: 'Für ältere Handys' }, { id: 'mid', name: 'Mittel', text: 'Für aktuelle Handys' }, { id: 'high', name: 'Hoch', text: 'Für Computer' }], S.quality)}</section>
+    <section><h3>Handy neigen</h3>${optList('tilt', [{ id: 'off', name: 'Aus', text: 'Nur die Touchpoints' }, { id: 'roll', name: 'Balance', text: 'Wie ein Lenkrad kippen: links und rechts' }, { id: 'both', name: 'Balance und Vorlage', text: 'Zusätzlich vor und zurück kippen' }], S.tilt)}<p class="tiltmsg" role="status">${tiltMsg}</p></section>
     <section><h3>Ton</h3>${optList('mute', [{ id: 'false', name: 'An', text: 'Publikum, Fahrtwind, Kuhglocken' }, { id: 'true', name: 'Aus', text: 'Stumm' }], String(S.mute))}</section></div></div><footer><p>Neue Grafik lädt das Spiel kurz neu.</p><button class="btn pri" data-b>Fertig</button></footer></div>`;
-    on('.opt', el => { const k = el.dataset.k!, v = el.dataset.v!, q = k === 'quality' && v !== S.quality; if (k === 'assist') S.assist = +v; else if (k === 'mute') S.mute = v === 'true'; else S.quality = v as any; writeSave(s); changed(q); draw(); }); on('[data-b]', back);
+    on('.opt', async el => { const k = el.dataset.k!, v = el.dataset.v!, q = k === 'quality' && v !== S.quality; if (k === 'assist') S.assist = +v; else if (k === 'mute') S.mute = v === 'true'; else if (k === 'tilt') { tiltMsg = ''; if (v !== 'off') { const r = await tilt.ask(); if (r !== 'ok') { tiltMsg = r === 'denied' ? 'Der Browser hat den Zugriff auf die Bewegungssensoren abgelehnt. Erlaube ihn und versuche es noch einmal.' : 'Dieses Gerät meldet keine Lage. Die Touchpoints funktionieren wie immer.'; S.tilt = 'off'; writeSave(s); draw(); return; } } S.tilt = v as TiltMode; } else S.quality = v as any; writeSave(s); changed(q); draw(); }); on('[data-b]', back);
   }; draw();
 }
 export function help(back: () => void) {
   ui().innerHTML = `<div class="sheet"><header><h2>So springst du</h2></header><div class="body"><div class="help">
   <div><h3>Auf dem Balken</h3><p>Warte, bis die Ampel grün ist und der Trainer die Fahne nach unten winkt. Dann drückst du „Los“.</p></div>
   <div><h3>Anlauf</h3><p>Rechter Punkt: Gleichgewicht halten. Linker Punkt nach unten: tiefer in die Hocke, das macht schneller.</p></div>
-  <div><h3>Absprung</h3><p>Der weiße Ring zieht sich um die Taste zusammen. Drücke, wenn er genau auf dem Rand liegt.</p></div>
-  <div><h3>Flug</h3><p>Rechter Punkt: vor, zurück, links, rechts lehnen. Linker Punkt: Skispitzen hoch oder tief, V weiter oder schmaler. Halte die Punkte in der Anzeige im grünen Bereich.</p></div>
-  <div><h3>Landung</h3><p>Drücke knapp eine Sekunde vor dem Boden „Telemark“ für gute Noten oder „Beidbeinig“, wenn es unsicher wird. Danach bis zur roten Sturzlinie stehen bleiben.</p></div>
+  <div><h3>Absprung</h3><p>Der rechte Punkt wird rot und ein weißer Ring zieht sich zusammen. Liegt er genau auf dem Rand, schieb den Daumen schnell nach oben (oder tippe den Punkt neu an).</p></div>
+  <div><h3>Flug</h3><p>Rechter Punkt: vor, zurück, links, rechts lehnen. Linker Punkt: Skispitzen hoch oder tief, V weiter oder schmaler. Halte die Punkte in der Anzeige im grünen Bereich. Unter „Einstellungen“ kannst du die Balance auch über das Neigen des Handys steuern. Beim Tippen auf „Los“ gilt deine Haltung als gerade.</p></div>
+  <div><h3>Landung</h3><p>Kurz vor dem Boden werden beide Punkte erst blau, dann grün. Zieh bei Grün den rechten Daumen schnell nach unten für den Telemark und gute Noten. Zieh beide Daumen nach unten, wenn es unsicher wird: Das gibt die beidbeinige Landung. Danach bis zur roten Sturzlinie stehen bleiben.</p></div>
+  <div><h3>Bremsen</h3><p>Hinter der roten Sturzlinie ziehst du den rechten Daumen nach unten. Schräg nach links oder rechts wird daraus ein Bremsschwung. Ohne Eingabe bremst der Springer von selbst im Schneepflug.</p></div>
   <div><h3>Wertung</h3><p>200 m geben 120 Punkte, jeder Meter 1,2. Fünf Punktrichter vergeben bis zu 20 Punkte, die beste und die schlechteste Note fallen weg. Rückenwind bringt Punkte, Aufwind kostet.</p></div>
   <div><h3>Tastatur</h3><p>Pfeiltasten: Körper. W und S: Skispitzen. A und D: V-Haltung. Leertaste: Los, Absprung, Telemark. X: beidbeinig landen. C: Kamera. P: Pause.</p></div>
   <div><h3>Drohne</h3><p>Links: Höhe und Drehen. Rechts: Fliegen. Mit dem Finger oder der Maus in der Mitte wischen: umschauen. Tastatur: W A S D und Pfeiltasten, Umschalt für schnell.</p></div><div><h3>Daten</h3><p>Gelände: AWS Terrain Tiles. Wald: © ESA WorldCover 2021, Copernicus-Daten, CC BY 4.0. Bauten: © OpenStreetMap-Mitwirkende, ODbL. Texturen und Himmel: Poly Haven. Figuren: MakeHuman. Die Computergegner sind erfunden, das Spiel ist kein offizielles Produkt.</p></div></div></div><footer><button class="btn pri" data-b>Verstanden</button></footer></div>`; on('[data-b]', back);

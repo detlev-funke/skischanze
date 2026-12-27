@@ -8,9 +8,9 @@ import type { Light } from '../wind';
 type Mat = keyof ReturnType<typeof mats>;
 const mats = (cd: THREE.Texture, cn: THREE.Texture) => ({
   concrete: new THREE.MeshStandardMaterial({ map: cd, normalMap: cn, roughness: .9, color: 0xd9dad8 }),
-  steel: new THREE.MeshStandardMaterial({ color: 0x8d949c, roughness: .42, metalness: .75 }),
-  dark: new THREE.MeshStandardMaterial({ color: 0x23272d, roughness: .6, metalness: .3 }),
-  wood: new THREE.MeshStandardMaterial({ color: 0x8a6237, roughness: .85 }),
+  steel: new THREE.MeshStandardMaterial({ color: 0x8b9299, roughness: .5, metalness: .55 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x3b434c, roughness: .72, metalness: .1 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x7c6248, roughness: .85 }),
   glass: new THREE.MeshStandardMaterial({ color: 0x1b2a38, roughness: .06, metalness: .85 }),
   snow: new THREE.MeshStandardMaterial({ color: 0xeef3fa, roughness: .8 }),
   ice: new THREE.MeshStandardMaterial({ color: 0xd5e6f5, roughness: .16 }),
@@ -18,12 +18,33 @@ const mats = (cd: THREE.Texture, cn: THREE.Texture) => ({
   blue: new THREE.MeshStandardMaterial({ color: 0x1b4f9c, roughness: .5 }),
 });
 
+/** Verwitterung: Schalungsfugen, Laufspuren, Holzmaserung und Schnee auf allem, was nach oben zeigt. */
+function weather(m: THREE.MeshStandardMaterial, kind: Mat) {
+  const body = kind === 'concrete' ? `float g = dot( diffuseColor.rgb, vec3( .3, .59, .11 ) ); vec3 c = vec3( .50, .505, .50 ) * ( .72 + g * .85 ); vec2 j = abs( fract( vMapUv * vec2( 2., 2.5 ) + .5 ) - .5 ) / fwidth( vMapUv * vec2( 2., 2.5 ) ); float jt = 1. - smoothstep( .4, 1.4, min( j.x, j.y ) ); c *= 1. - jt * .28;
+      float st = vnW( vec2( ( vWp.x + vWp.z ) * 1.7, vWp.y * .11 ) ); c *= mix( 1., .62, smoothstep( .5, .85, st ) * ( 1. - abs( vWn.y ) ) ); c *= .84 + .3 * vnW( vWp.xz * .23 + vWp.y * .19 ); diffuseColor.rgb = c;`
+    : kind === 'wood' ? 'float a = vnW( vec2( vWp.x * .9 + vWp.z * .3, vWp.y * 38. + vWp.z * 21. ) ), b = vnW( vWp.xz * .7 + vWp.y ); diffuseColor.rgb *= ( .62 + .6 * a ) * ( .75 + .45 * b );'
+    : 'float a = vnW( vWp.xz * 1.3 + vWp.y * 2.1 ), b = vnW( vec2( ( vWp.x + vWp.z ) * 5., vWp.y * .5 ) ); diffuseColor.rgb *= .74 + .3 * a + .14 * b;';
+  m.onBeforeCompile = s => {
+    s.uniforms.uWet = shared.wet; s.uniforms.uFresh = shared.fresh;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp, vWn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = ( modelMatrix * vec4( position, 1. ) ).xyz; vWn = mat3( modelMatrix ) * normal;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vWp, vWn; uniform float uWet, uFresh; float sno = 0.;
+float hW( vec2 p ){ p = fract( p * vec2( 123.34, 456.21 ) ); p += dot( p, p + 45.32 ); return fract( p.x * p.y ); }
+float vnW( vec2 p ){ vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3. - 2. * f ); return mix( mix( hW( i ), hW( i + vec2( 1, 0 ) ), f.x ), mix( hW( i + vec2( 0, 1 ) ), hW( i + vec2( 1, 1 ) ), f.x ), f.y ); }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+{ ${body} float nn = vnW( vWp.xz * 3.1 ) * .6 + vnW( vWp.xz * 11. ) * .4; sno = smoothstep( .55, .85, normalize( vWn ).y ) * smoothstep( .30 - uFresh * .25, .5 - uFresh * .25, nn ) * ( 1. - uWet * .7 ); diffuseColor.rgb = mix( diffuseColor.rgb * ( 1. - uWet * .3 ), vec3( .87, .895, .93 ), sno ); }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix( mix( roughnessFactor, .28, uWet * .6 ), .85, sno );')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1. - sno;');
+  }; m.customProgramCacheKey = () => 'venue-' + kind;
+}
+
 export interface Venue { setLight(l: Light): void; setGate(g: number): void; waveFlag(k: number, at?: THREE.Vector3): void; board(lines: string[]): void; coachPos: THREE.Vector3; barPos(g: number): THREE.Vector3 }
 
 export async function buildVenue(e: Engine, T: Terrain): Promise<Venue> {
   const tl = new THREE.TextureLoader(), [cd, cn] = await Promise.all([tl.loadAsync(ASSET('concrete_d.webp')), tl.loadAsync(ASSET('concrete_n.webp'))]);
   cd.colorSpace = THREE.SRGBColorSpace; for (const t of [cd, cn]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
-  const M = mats(cd, cn), parts: Record<string, THREE.BufferGeometry[]> = {};
+  const M = mats(cd, cn); for (const k of ['concrete', 'steel', 'dark', 'wood', 'red', 'blue'] as const) weather(M[k], k);
+  const parts: Record<string, THREE.BufferGeometry[]> = {};
   const add = (m: Mat, g: THREE.BufferGeometry) => { const h = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(h.attributes)) if (!['position', 'normal', 'uv'].includes(k)) h.deleteAttribute(k); (parts[m] ??= []).push(h); };
   /** Quader; Textur in Metern. */
   const box = (m: Mat, w: number, h: number, d: number, x: number, y: number, s: number, rx = 0, ry = 0) => {
@@ -59,7 +80,7 @@ export async function buildVenue(e: Engine, T: Terrain): Promise<Venue> {
   for (const sd of [-1, 1]) { box('steel', .05, .05, 8.6, sd * 3.6, ty + .85, ts - 3.6); box('steel', .05, .05, 8.6, sd * 3.6, ty + .4, ts - 3.6); for (let i = 0; i < 6; i++) box('steel', .05, 1.1, .05, sd * 3.6, ty + .3, ts + .6 - i * 1.7); }
   box('steel', .09, 6.5, .09, 2.6, ty + 6, ts - 6.4); box('steel', .09, 6.5, .09, -2.6, ty + 6, ts - 6.4);
   // Startluken seitlich
-  for (let g = 1; g <= GATE_COUNT; g++) { const p = inrunAt(gateDistance(g)); for (const sd of [-1, 1]) box(g % 5 ? 'steel' : 'red', .1, .1, .16, sd * 1.66, p.y + .72, p.s); }
+  for (let g = 1; g <= GATE_COUNT; g++) { const p = inrunAt(gateDistance(g)); for (const sd of [-1, 1]) box(g % 5 ? 'steel' : 'red', .075, .05, .2, sd * 1.585, p.y + .64, p.s); }
   // Schanzentisch: Stirnwand und Seiten
   box('concrete', 6.4, TABLE_H + .3, .5, 0, -TABLE_H / 2 - .32, -.45); for (const sd of [-1, 1]) { box('concrete', .5, TABLE_H + 3, 20, sd * 3.1, -TABLE_H / 2 - .1, -10.2); }
   box('red', 3.1, .12, .06, 0, -.1, .02);

@@ -65,23 +65,23 @@ export async function buildTerrain(e: Engine, T: Terrain) {
     m.onBeforeCompile = s => {
       Object.assign(s.uniforms, { snowN: { value: sn }, driftN: { value: dn }, uWet: shared.wet, uFresh: shared.fresh, uSun: shared.sunDir, uLead: lead, uTime: shared.time });
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aux; varying vec3 vW; varying vec2 vA; varying vec3 vWN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position; vA = aux; vWN = normal;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW; varying vec2 vA; varying vec3 vWN; uniform sampler2D snowN, driftN; uniform float uWet, uFresh, uTime; uniform vec3 uSun; uniform vec2 uLead;' + NOISE)
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW; varying vec2 vA; varying vec3 vWN; uniform sampler2D snowN, driftN; uniform float uWet, uFresh, uTime; uniform vec3 uSun; uniform vec2 uLead; float trk = 0.;' + NOISE)
         .replace('#include <map_fragment>', colour).replace('#include <normal_fragment_maps>', normal);
     }; m.customProgramCacheKey = () => key; return m;
   };
   // Schneeglitzern: vereinzelte Kristalle, die nur nah sichtbar sind
   const SPARK = `{ float cd = length( vViewPosition ); vec2 g = vW.xz * 55.; vec2 id = floor( g ); float r = h21( id ); vec3 vd = normalize( vViewPosition ); float tw = fract( r * 91.7 + dot( vd, vec3( 13.1, 7.7, 9.3 ) ) * 1.7 ); vec2 cc = fract( g ) - .5; float s = step( .985, r ) * smoothstep( .3, .1, length( cc ) ) * smoothstep( .47, .5, tw ) * smoothstep( .53, .5, tw ) * smoothstep( 11., 2., cd ); diffuseColor.rgb += s * 5. * ( 1. - uWet ); }`;
-  const BUMP = (extra: string) => `{ float cd = length( vViewPosition ); vec3 a = texture2D( snowN, vW.xz * .38 ).xyz * 2. - 1.; vec3 b = texture2D( driftN, vW.xz * .021 ).xyz * 2. - 1.; vec2 nn = a.xy * .55 * smoothstep( 60., 5., cd ) + b.xy * AMP; ${extra}
+  const BUMP = (extra: string) => `{ float cd = length( vViewPosition ); vec3 a = texture2D( snowN, vW.xz * .38 ).xyz * 2. - 1.; vec3 b = texture2D( driftN, vW.xz * .021 ).xyz * 2. - 1.; vec2 nn = a.xy * .8 * smoothstep( 70., 4., cd ) + b.xy * AMP + ( texture2D( driftN, vW.xz * .09 + .37 ).xy * 2. - 1. ) * AMP * .6 * smoothstep( 260., 20., cd ); ${extra}
     vec3 wn = normalize( vWN ); vec3 tn = normalize( wn + vec3( nn.x, 0., -nn.y ) ); normal = normalize( ( viewMatrix * vec4( tn, 0. ) ).xyz ); }`;
   const lead = { value: new THREE.Vector2(0, 0) };
 
   // --- Nahbereich
   const near = common(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .82 }), 'near', `
-    { float f = vA.x; float n = fbm( vW.xz * .09 ), n2 = vn( vW.xz * 1.9 ); vec3 snow = vec3( .86, .89, .93 ) * ( .93 + .09 * n ) - uWet * .07;
-      vec3 floorC = mix( vec3( .20, .17, .13 ), vec3( .10, .12, .08 ), n2 ); float bare = smoothstep( .55, .95, f ) * smoothstep( .36, .62, n + n2 * .22 ) * .72;
+    { float f = vA.x; float n = fbm( vW.xz * .09 ), n2 = vn( vW.xz * 1.9 ); vec3 snow = vec3( .88, .905, .935 ) * ( .92 + .1 * n ) - uWet * .07;
+      vec3 floorC = mix( vec3( .20, .17, .13 ), vec3( .10, .12, .08 ), n2 ); float bare = smoothstep( .55, .95, f ) * smoothstep( .36, .62, n + n2 * .22 ) * .26 * smoothstep( 420., 120., length( vViewPosition ) );
       float d = length( vViewPosition ); float canopy = smoothstep( 140., 620., d ) * smoothstep( .35, .8, f );
       vec3 c = mix( snow, floorC, bare ); c = mix( c, mix( vec3( .035, .055, .045 ), vec3( .20, .245, .26 ), smoothstep( .30, .8, vn( vW.xz * .21 ) * .6 + n * .7 ) ), canopy );
-      float steep = 1. - normalize( vWN ).y; c = mix( c, vec3( .23, .22, .21 ), smoothstep( .34, .5, steep + n * .1 ) * .8 ); diffuseColor.rgb = c; } ${SPARK}`, BUMP('').replace('AMP', '.42'));
+      float steep = 1. - normalize( vWN ).y; c = mix( c, vec3( .23, .22, .21 ), smoothstep( .34, .5, steep + n * .1 ) * .8 ); diffuseColor.rgb = c; } ${SPARK}`, BUMP('').replaceAll('AMP', '.62'));
   near.normalScale.set(1, 1);
   const xs = lines(0, 2.2, 70, 1190), ss = lines(150, 2.6, 225, 1190, 1.085);
   const gm = new THREE.Mesh(gridGeo(xs, ss, (x, s) => T.height(x, s), (x, s) => [T.forest(x, s), 0]), near); gm.receiveShadow = true; e.scene.add(gm);
@@ -113,12 +113,15 @@ export async function buildTerrain(e: Engine, T: Terrain) {
     { float w = vA.y, x = vA.x, fw = fwidth( w ) + .001; vec3 c = vec3( .83, .86, .90 ) - uWet * .09; float hw = vA.x;
       #define LN(p,h) ( smoothstep( h + fw, h, abs( w - (p) ) ) )
       float X = vW.x; float n = vn( vW.xz * .7 ), n3 = fbm( vW.xz * .13 ); c *= .90 + .12 * n3 + .03 * n;
-      float ten = abs( mod( w + 5., 10. ) - 5. ); float tw = smoothstep( .16 + fw, .16, ten ) * step( 78., w ) * step( w, 242. ) * step( .34, vn( vec2( X * 7., w * 5. ) ) );
-      c = mix( c, vec3( .10, .16, .08 ), tw * .8 * ( 1. - uFresh * .45 ) );
+      float ten = abs( mod( w + 5., 10. ) - 5. ); float tb = .10 + .11 * vn( vec2( X * 2.3, w * .3 ) ); float tw = smoothstep( tb + fw, tb, ten ) * step( 78., w ) * step( w, 242. ) * smoothstep( .40, .52, vn( vec2( X * 26. + w * 9., w * 17. - X * 6. ) ) * .75 + vn( vec2( X * 3.1, w ) ) * .32 );
+      c = mix( c, mix( vec3( .035, .075, .03 ), vec3( .12, .17, .07 ), vn( vec2( X * 40., w * 40. ) ) ), tw * .9 * ( 1. - uFresh * .45 ) );
       c = mix( c, vec3( .05, .16, .55 ), LN( 170., .22 ) * .85 ); c = mix( c, vec3( .72, .03, .04 ), LN( ${K.toFixed(1)}, .34 ) * .9 ); c = mix( c, vec3( .05, .16, .55 ), LN( ${HS.toFixed(1)}, .34 ) * .9 );
       c = mix( c, vec3( .72, .03, .04 ), LN( ${FALL_LINE.toFixed(1)}, .2 ) * .85 );
+      { // Skispuren früherer Springer
+        float cdT = length( vViewPosition ), lane = X / .85, id = floor( lane ), h = h21( vec2( id, 3. ) ), ws = 120. + h * 70., wob = ( vn( vec2( w * .035 + h * 90., id ) ) - .5 ) * 1.3; float tx = ( fract( lane ) - .5 ) * .85 + wob * .5; float g1 = abs( abs( tx ) - .16 ), wd = max( .05, fwidth( tx ) * .8 );
+        trk = smoothstep( wd, wd * .2, g1 ) * step( .5, h ) * smoothstep( ws, ws + 6., w ) * smoothstep( 90., 12., cdT ) * ( 1. - uFresh * .8 ); c *= 1. - trk * .13; trk *= sign( abs( tx ) - .16 ); }
       diffuseColor.rgb = c; if ( uLead.y > .5 && w > 60. ) { float l = LN( uLead.x, .3 ); diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .03, .75, .15 ), l * .9 ); } } ${SPARK}`,
-    BUMP(`float w = vA.y; float cor = sin( vW.x * 62. ) * smoothstep( 34., 3., cd ) * .3 * ( 1. - uFresh * .7 ) + sin( vW.x * 1.35 + vn( vW.xz * .05 ) * 3. ) * .07; nn.x += cor;`).replace('AMP', '.34'));
+    BUMP(`float cor = sin( vW.x * 62. ) * smoothstep( 34., 3., cd ) * .3 * ( 1. - uFresh * .7 ) + sin( vW.x * 1.35 + vn( vW.xz * .05 ) * 3. ) * .025; nn = nn * .55 + vec2( cor + trk * .7, 0. );`).replaceAll('AMP', '.34'));
   const wl: number[] = []; for (let w = 0; w <= 418; w += w < 60 ? 1 : 1.6) wl.push(w); const cols = 21, vp: number[] = [], va: number[] = [], ix: number[] = [];
   const { slopeAt } = await import('../hill');
   for (const w of wl) { const p = slopeAt(w), hw = halfWidth(w) + 1.6; for (let i = 0; i < cols; i++) { const u = i / (cols - 1) * 2 - 1; vp.push(u * hw, p.y + Math.max(0, Math.abs(u) - .9) * -4.2, -p.s); va.push(u, w); } }

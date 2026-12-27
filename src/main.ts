@@ -20,7 +20,10 @@ import { $, num } from './ui';
 import { LEVELS, Wind, corridor, makeWeather, rng, trafficLight, type Light } from './wind';
 
 const save = loadSave(), S = save.settings, touch = matchMedia('(pointer:coarse)').matches;
-function pickQuality(): Quality { if (S.quality !== 'auto') return S.quality; const m = (navigator as any).deviceMemory ?? 4; return touch ? (m >= 4 && (navigator.hardwareConcurrency ?? 4) >= 6 ? 'mid' : 'low') : 'high'; }
+function pickQuality(): Quality {
+  if (S.quality !== 'auto') return S.quality; if (!touch) return 'high'; const m = (navigator as any).deviceMemory, ios = /iPhone|iPad|Macintosh/.test(navigator.userAgent); // iOS nennt keinen Speicher und zu wenige Kerne
+  return ios || (m ?? 4) >= 4 && (navigator.hardwareConcurrency ?? 4) >= 6 ? 'mid' : 'low';
+}
 const progress = (k: number, t: string) => { $('loadBar').style.width = k * 100 + '%'; $('loadText').textContent = t; };
 
 async function boot() {
@@ -57,13 +60,13 @@ async function boot() {
   const camName: Record<CamMode, string> = { ich: 'Ich', aussen: 'Außen', tv: 'TV' };
   const setCam = (c: CamMode) => { cam = c; S.cam = c; writeSave(save); $('bCam').textContent = `Kamera: ${camName[c]}`; cams.reset(); }; setCam(S.cam);
   const cls = (n: string, v: boolean) => document.body.classList.toggle(n, v);
-  const setMode = (m: typeof mode) => { mode = m; if (m !== 'menu') e.camera.clearViewOffset(); document.body.dataset.mode = m; cls('drone', m === 'drone'); $('hud').hidden = m === 'menu'; input.reset(); $('padLT').textContent = m === 'drone' ? 'Höhe, Drehen' : 'Füße'; $('padRT').textContent = m === 'drone' ? 'Fliegen' : 'Körper'; const L = m === 'drone' ? ['hoch', 'runter', 'drehen', 'drehen', 'vor', 'zurück', 'links', 'rechts'] : ['Spitzen hoch', 'tief', 'schmal', 'V auf', 'vor', 'zurück', 'links', 'rechts']; document.querySelectorAll('.ring em').forEach((el, i) => { el.textContent = L[i]; }); show('bTurbo', m === 'drone'); if (m !== 'play') { cls('ich', false); show('bGo', false); show('bJump', false); show('bTele', false); show('bPara', false); show('coachTag', false); show('att', false); } };
+  const setMode = (m: typeof mode) => { mode = m; if (m !== 'menu') e.camera.clearViewOffset(); document.body.dataset.mode = m; cls('drone', m === 'drone'); $('hud').hidden = m === 'menu'; input.reset(); $('padLT').textContent = m === 'drone' ? 'Höhe, Drehen' : 'Füße'; $('padRT').textContent = m === 'drone' ? 'Fliegen' : 'Körper'; const L = m === 'drone' ? ['hoch', 'runter', 'drehen', 'drehen', 'vor', 'zurück', 'links', 'rechts'] : ['Spitzen hoch', 'tief', 'schmal', 'V auf', 'vor', 'zurück', 'links', 'rechts']; document.querySelectorAll('.ring em').forEach((el, i) => { el.textContent = L[i]; }); show('bTurbo', m === 'drone'); if (m !== 'play') { cls('ich', false); show('bGo', false); show('coachTag', false); show('att', false); } };
 
   // ---- Ablauf
   function menu() { comp = null; paused = false; setMode('menu'); UI.home(save.best, nav, !!installEvt); startDemo(); }
   let installEvt: any = null; addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); installEvt = ev; if (mode === 'menu' && document.querySelector('.home')) UI.home(save.best, nav, true); });
   function nav(w: string) {
-    snd.unlock(); if (w === 'comp' || w === 'train') UI.setup(save, w === 'train', menu, () => void begin(w === 'train')); else if (w === 'ath') UI.athletes(save, '', menu, () => { }); else if (w === 'set') UI.settings(save, menu, q => { snd.mute(S.mute); if (q) setTimeout(() => location.reload(), 150); });
+    snd.unlock(); if (S.tilt !== 'off' && !input.tilt.alive) void input.tilt.ask(); input.tilt.mode = S.tilt; if (w === 'comp' || w === 'train') UI.setup(save, w === 'train', menu, () => void begin(w === 'train')); else if (w === 'ath') UI.athletes(save, '', menu, () => { }); else if (w === 'set') UI.settings(save, input.tilt, menu, q => { input.tilt.mode = S.tilt; snd.mute(S.mute); if (q) setTimeout(() => location.reload(), 150); });
     else if (w === 'help') UI.help(menu); else if (w === 'install') { installEvt?.prompt(); installEvt = null; menu(); } else if (w === 'drone') { full(); UI.clearUi(); setMode('drone'); msg('Freier Drohnenflug', 2.4); }
   }
   const full = () => { if (!touch) return; const d = document.documentElement; try { void d.requestFullscreen?.().then(() => (screen.orientation as any)?.lock?.('landscape')).catch(() => { }); } catch { /* iPhone kennt kein Vollbild */ } };
@@ -80,15 +83,15 @@ async function boot() {
   }
   function prepare(a: Athlete, b: number) { ath = a; bib = b; fig.dress(a, b); mem = {}; ar = rng((r() * 1e9) | 0); jump = new Jump(a, wind, gate, clock, (r() * 1e9) | 0, a.cpu || demo ? .5 : S.assist); view.begin(jump); venue.setGate(gate); greenT = 0; waved = false; wave = 0; waveAt = 1.4 + r() * 2; cpuGo = .5 + r() * .8; replayT = -1; lastRes = null; last = null; endT = 0; cams.reset(); moodT = .25; input.reset(); }
   function onBar() {
-    stage = 'bar'; $('hud').hidden = false; cls('cpu', !human); $('hBib').textContent = String(bib); $('hName').textContent = ath.name; $('hInfo').textContent = `${ath.nation}, Luke ${gate}${comp!.train ? '' : `, ${comp!.round + 1}. Durchgang`}`; for (const i of ['spOff', 'spLand', 'spDist', 'att', 'bTele', 'bPara', 'bJump']) show(i, false); $('spLab').textContent = 'Anlauf'; show('bGo', human); show('bSkip', !human); const l = slope.lead; if (l.y) msg(`Für Platz 1: ${num(l.x)} m`, 2.6);
+    stage = 'bar'; $('hud').hidden = false; cls('cpu', !human); $('hBib').textContent = String(bib); $('hName').textContent = ath.name; $('hInfo').textContent = `${ath.nation}, Luke ${gate}${comp!.train ? '' : `, ${comp!.round + 1}. Durchgang`}`; for (const i of ['spOff', 'spLand', 'spDist', 'att']) show(i, false); $('spLab').textContent = 'Anlauf'; show('bGo', human); show('bSkip', !human); const l = slope.lead; if (l.y) msg(`Für Platz 1: ${num(l.x)} m`, 2.6);
   }
   /** Grüne Linie: Weite, die ungefähr zur Führung reicht. */
   function lead() { const rk = ranking(); if (!comp || comp.train || !rk.length) { slope.lead.set(0, 0); return; } const own = total(entry()), rest = comp.round && rk[0] === entry() ? 0 : total(rk[0]) - own; const need = K + (rest - 120 - 53) / METER_VALUE; slope.lead.set(Math.round(Math.max(60, Math.min(250, need)) * 2) / 2, need > 60 ? 1 : 0); }
-  function go() { if (stage !== 'bar' || !jump) return; if (light !== 'green') { snd.beep(220, .2); msg('Ampel ist nicht grün', 1.2); return; } jump.start(); stage = 'run'; show('bGo', false); show('bJump', human); snd.beep(990, .15); }
+  function go() { if (stage !== 'bar' || !jump) return; if (light !== 'green') { snd.beep(220, .2); msg('Ampel ist nicht grün', 1.2); return; } jump.start(); input.tilt.center(); stage = 'run'; show('bGo', false); snd.beep(990, .15); }
   function skip() { if (!jump || human || sleepy() || stage === 'result') return; jump.start(); while (jump.phase !== 'done') jump.step(autopilot(jump, .35 + .6 * (ath.flight + ath.clean) / 200, ar, mem)); clock += jump.t; done(true); }
   function done(fast = false) {
     if (!jump) return; const res = jump.result!; if (!fast) clock += jump.t; if (demo) { startDemo(); return; } const E = entry(), sc = scoreJump(res, refGate, (r() * 1e9) | 0); E.pts.push(sc.total); E.dist.push(sc.distance); if (comp!.train) E.pts = [sc.total]; if (human && !res.fall && sc.distance > save.best) { save.best = sc.distance; writeSave(save); }
-    lastRes = { r: res, s: sc }; stage = 'result'; for (const i of ['bTele', 'bPara', 'bJump', 'att', 'bSkip']) show(i, false); const place = ranking().indexOf(E) + 1; venue.board([ath.name, `${num(sc.distance)} m`, `${num(sc.total)} Punkte`, comp!.train ? '' : `Platz ${place}`]); $('hud').hidden = true; cls('ich', false);
+    lastRes = { r: res, s: sc }; stage = 'result'; for (const i of ['att', 'bSkip']) show(i, false); landing(false); const place = ranking().indexOf(E) + 1; venue.board([ath.name, `${num(sc.distance)} m`, `${num(sc.total)} Punkte`, comp!.train ? '' : `Platz ${place}`]); $('hud').hidden = true; cls('ich', false);
     if (fast) view.frames = []; replayT = replayStart(); const lastOne = comp!.i >= comp!.order.length - 1; UI.result(ath, res, sc, comp!.train ? '' : `Platz ${place}`, comp!.train ? 'Nochmal' : lastOne ? 'Zur Wertung' : 'Weiter', k => { if (k === 'replay') { replayT = replayStart(); cams.reset(); } else advance(); });
     if (comp!.train) { const o = document.querySelector('.res .opts')!, b = document.createElement('button'); b.className = 'btn sm'; b.textContent = 'Menü'; b.onclick = menu; o.append(b); }
   }
@@ -102,7 +105,7 @@ async function boot() {
   // ---- Tasten
   const tap = (id: string, f: () => void) => $(id).addEventListener('pointerdown', ev => { ev.preventDefault(); snd.unlock(); f(); });
   const nextCam = () => setCam(cam === 'ich' ? 'aussen' : cam === 'aussen' ? 'tv' : 'ich'), land = (k: 1 | 2) => { if (jump?.phase === 'flight') { input.land = k; } };
-  tap('bGo', go); tap('bJump', () => input.jump()); tap('bTele', () => land(1)); tap('bPara', () => land(2)); tap('bCam', nextCam); tap('bPause', pause); tap('bSkip', skip); let turbo = false; tap('bTurbo', () => { turbo = !turbo; $('bTurbo').classList.toggle('on', turbo); });
+  tap('bGo', go); tap('bCam', nextCam); tap('bPause', pause); tap('bSkip', skip); let turbo = false; tap('bTurbo', () => { turbo = !turbo; $('bTurbo').classList.toggle('on', turbo); });
   for (const [id, f] of [['bGo', go], ['bCam', nextCam], ['bPause', pause], ['bSkip', skip]] as const) $(id).addEventListener('keydown', ev => { if (ev.key === 'Enter') f(); });
   input.onKey = k => { if (mode === 'menu') return; if (k === 'KeyP' || k === 'Escape') pause(); if (paused || mode !== 'play') return; if (k === 'KeyC') nextCam(); if (!human) { if (k === 'Space' && stage !== 'result') skip(); return; } if (k === 'Space') { snd.unlock(); if (stage === 'bar') go(); else if (jump?.phase === 'inrun') input.jump(); else land(1); } if (k === 'KeyX') land(2); };
   { let id = -1, x = 0, y = 0; const c = $('gl'); c.addEventListener('pointerdown', ev => { snd.unlock(); id = ev.pointerId; x = ev.clientX; y = ev.clientY; }); addEventListener('pointermove', ev => { if (ev.pointerId !== id || mode !== 'drone') return; input.look.x += ev.clientX - x; input.look.y += ev.clientY - y; x = ev.clientX; y = ev.clientY; }); addEventListener('pointerup', ev => { if (ev.pointerId === id) id = -1; }); }
@@ -118,7 +121,13 @@ async function boot() {
     c.fillStyle = 'rgba(15,28,40,.62)'; c.fillRect(222, 8, 26, 184); c.fillStyle = 'rgba(18,161,80,.85)'; c.fillRect(222, cy - 35, 26, 70); c.fillStyle = '#ffd400'; c.fillRect(217, cy - q(d.feet) * 86 - 5, 36, 10);
     const m = Math.max(Math.abs(d.lean), Math.abs(d.feet), Math.abs(d.roll)), a = $('att'); a.classList.toggle('warn', m > 1 && m <= 2); a.classList.toggle('bad', m > 2); const w = Math.abs(d.roll) === m ? (d.roll > 0 ? 'Nach links lehnen' : 'Nach rechts lehnen') : Math.abs(d.lean) === m ? (d.lean > 0 ? 'Weiter zurück' : 'Weiter nach vorn') : d.feet > 0 ? 'Skispitzen tiefer' : 'Skispitzen höher'; const t = m <= 1 ? 'Fluglage passt' : w; if ($('attT').textContent !== t) $('attT').textContent = t;
   }
-  let hudT = 0;
+  let hudT = 0, hinted = false, landOn = false, brakeOn = false;
+  /** Landehinweis: beide Touchpoints zeigen, dass jetzt Runterziehen landet. */
+  function landing(on: boolean, hot = false) { if (!on && !landOn) return; input.landHint(on, hot); if (on !== landOn) { $('padRT').textContent = on ? 'Runter: Telemark' : 'Körper'; $('padLT').textContent = on ? 'Beide: beidbeinig' : 'Füße'; } landOn = on; }
+  /** Bremshinweis hinter der Sturzlinie. */
+  function braking(on: boolean) { if (on === brakeOn) return; brakeOn = on; $('padR').classList.toggle('land', on); $('padRT').textContent = on ? 'Runter: bremsen' : 'Körper'; }
+  /** Absprung-Ring im rechten Touchpoint: zieht sich zusammen, bis er auf dem Rand liegt. */
+  function hint(t: number | null, did = false) { if (t === null && !hinted) return; hinted = input.jumpHint(t, did); $('padRT').textContent = hinted && !did ? 'Hochschieben!' : 'Körper'; if (t !== null) $('jr').style.transform = `scale(${1 + Math.max(0, Math.min(1.2, t * .8))})`; }
   function hud(dt: number, j: Jump | null) {
     if (msgT > 0 && (msgT -= dt) <= 0) $('msg').classList.remove('on'); if ((hudT += dt) < .05) return; hudT = 0; const t = j ? j.t0 + j.t : clock, inAir = j && (j.phase === 'flight' || j.phase === 'inrun'), w = inAir ? j!.windNow : wind.mean(t), al = w.along, m = wind.mean(t);
     $('wDir').textContent = Math.abs(al) < .15 ? 'Windstill' : al > 0 ? 'Aufwind' : 'Rückenwind'; $('wVal').textContent = num(Math.abs(al)); $('wCross').textContent = Math.abs(w.cross) < .3 ? 'kein Seitenwind' : `${num(Math.abs(w.cross))} m/s von ${w.cross > 0 ? 'links' : 'rechts'}`; const A = $('arrow'); A.style.transform = `rotate(${al >= 0 ? 208 : 28}deg) scale(${.45 + Math.min(.6, Math.abs(al) * .3)})`; A.setAttribute('class', al >= 0 ? 'head' : 'tail');
@@ -126,14 +135,14 @@ async function boot() {
     const L = stage === 'run' ? 'green' : light; if (L !== shownL) { shownL = L; document.querySelectorAll<HTMLElement>('.lamps i').forEach(i => i.classList.toggle('on', i.dataset.l === L)); } if (mode !== 'play' || !j) return;
     const ct = stage === 'run' ? 'Sprung läuft' : light === 'red' ? 'Wind außerhalb des Korridors' : light === 'yellow' ? 'Gleich frei' : waved ? 'Trainer winkt, Sprung frei' : 'Korridor passt, auf den Trainer achten'; if ($('corrText').textContent !== ct) $('corrText').textContent = ct; const b = $('bGo') as HTMLButtonElement; b.disabled = light !== 'green'; b.textContent = light === 'green' ? `Los (${Math.max(0, Math.ceil(20 - greenT))})` : 'Warten';
     $('spNow').textContent = num(j.speedKmh, j.phase === 'inrun' ? 1 : 0); if (j.phase !== 'inrun' && j.phase !== 'gate') $('spLab').textContent = 'Tempo';
-    if (j.phase === 'flight') { drawAtt(j); show('att', human && !j.landing); show('spDist', true); $('diLab').textContent = 'Weite'; $('spDist').querySelector('b')!.textContent = num(j.dist, 0); const near = human && !j.landing && j.phaseT > 1.2; show('bTele', near); show('bPara', near); $('bTele').style.background = j.timeToGround < LAND_LEAD + .35 ? 'var(--ok)' : ''; }
+    if (j.phase === 'flight') { drawAtt(j); show('att', human && !j.landing); show('spDist', true); $('diLab').textContent = 'Weite'; $('spDist').querySelector('b')!.textContent = num(j.dist, 0); landing(human && !j.landing && !j.fallen && j.phaseT > 1.2 && j.timeToGround < LAND_LEAD + .85, j.timeToGround < LAND_LEAD + .2 && j.timeToGround > .45); }
   }
 
   // ---- Ereignisse der Simulation
   function events(j: Jump) {
     for (const ev of j.events.splice(0)) {
-      if (ev === 'takeoff') { show('bJump', false); show('spOff', true); $('spOff').querySelector('b')!.textContent = num(j.takeoffV * 3.6); snd.thump(.35, 150); if (human) { const t = j.timing; msg(t === null ? 'Absprung verpasst' : Math.abs(t) < .05 ? 'Perfekter Absprung' : t > 0 ? 'Etwas zu früh' : 'Etwas zu spät', 1.3); } moodT = .55; }
-      if (ev === 'touch' || ev === 'crash') { if (!j.fallen || j.fallT < .1) { snd.thump(ev === 'crash' ? .9 : .6, 70); cams.shake = ev === 'crash' ? 2.2 : 1; } if (j.phase === 'outrun' && j.phaseT < .1) { show('spLand', true); $('spLand').querySelector('b')!.textContent = num(j.landV * 3.6); $('spDist').querySelector('b')!.textContent = num(Math.round(j.landW * 2) / 2); show('att', false); show('bTele', false); show('bPara', false); if (ev === 'touch') msg(`${num(Math.round(j.landW * 2) / 2)} m`, 2.4); view.mood = j.landW > 195 && ev === 'touch' ? 'cheer' : j.landW < 150 || ev === 'crash' ? 'sad' : ''; moodT = ev === 'crash' ? .15 : Math.min(1, .45 + (j.landW - 140) / 130); } if (ev === 'crash') msg(j.d > FALL_LINE && !j.fallen ? 'Sturz nach der Sturzlinie, zählt nicht' : 'Sturz', 2); }
+      if (ev === 'takeoff') { hint(null); show('spOff', true); $('spOff').querySelector('b')!.textContent = num(j.takeoffV * 3.6); snd.thump(.35, 150); if (human) { const t = j.timing; msg(t === null ? 'Absprung verpasst' : Math.abs(t) < .05 ? 'Perfekter Absprung' : t > 0 ? 'Etwas zu früh' : 'Etwas zu spät', 1.3); } moodT = .55; }
+      if (ev === 'touch' || ev === 'crash') { landing(false); if (!j.fallen || j.fallT < .1) { snd.thump(ev === 'crash' ? .9 : .6, 70); cams.shake = ev === 'crash' ? 2.2 : 1; } if (j.phase === 'outrun' && j.phaseT < .1) { show('spLand', true); $('spLand').querySelector('b')!.textContent = num(j.landV * 3.6); $('spDist').querySelector('b')!.textContent = num(Math.round(j.landW * 2) / 2); show('att', false); if (ev === 'touch') msg(`${num(Math.round(j.landW * 2) / 2)} m`, 2.4); view.mood = j.landW > 195 && ev === 'touch' ? 'cheer' : j.landW < 150 || ev === 'crash' ? 'sad' : ''; moodT = ev === 'crash' ? .15 : Math.min(1, .45 + (j.landW - 140) / 130); } if (ev === 'crash') msg(j.d > FALL_LINE && !j.fallen ? 'Sturz nach der Sturzlinie, zählt nicht' : 'Sturz', 2); }
     }
   }
 
@@ -147,7 +156,7 @@ async function boot() {
   function tick(now: number) {
     const raw = (now - prev) / 1000; prev = now; const dt = Math.min(.05, raw); requestAnimationFrame(tick); if (paused || document.hidden) return; time += dt;
     // Auflösung an die Leistung anpassen
-    slow += (raw > .028 ? 1 : raw < .0185 ? -.35 : 0); slow = Math.max(-40, slow); if (slow > 45 && e.scale > .55) { e.scale = Math.max(.55, e.scale - .12); e.resize(); slow = 0; } else if (slow <= -40 && e.scale < 1) { e.scale = Math.min(1, e.scale + .06); e.resize(); slow = 0; }
+    slow += (raw > .028 ? 1 : raw < .0185 ? -.35 : 0); slow = Math.max(-40, slow); if (slow > 45) { if (e.scale > .72) { e.scale = Math.max(.7, e.scale - .1); e.resize(); } else e.ao = false; slow = 0; } else if (slow <= -40 && e.scale < 1) { e.scale = Math.min(1, e.scale + .05); e.resize(); slow = 0; }
     const j = jump, auto = !human || demo; if (j && stage === 'bar') {
       light = trafficLight(wind, j.t0 + j.t); if (light === 'green') { greenT += dt; if (!waved && greenT > waveAt) { waved = true; snd.beep(1300, .08, .06); if (human && !demo) msg('Trainer winkt ab', 1.4); } if (greenT > 20 && human && !demo) { greenT = 0; waved = false; msg('Zeit abgelaufen, neuer Versuch', 2); } } else if (greenT > 0 && !waved || light === 'red') { greenT = 0; waved = false; }
       if (auto && waved && greenT > waveAt + cpuGo && light === 'green') { jump!.start(); stage = 'run'; snd.beep(990, .1, .08); }
@@ -156,7 +165,8 @@ async function boot() {
     if (j && (stage === 'bar' || stage === 'run' || stage === 'gear')) {
       budget += dt; const c = auto ? null : input.controls(dt); while (budget >= DT) { budget -= DT; j.step(auto ? autopilot(j, .35 + .6 * (ath.flight + ath.clean) / 200, ar, mem) : c!); if (c) c.jump = false; }
       last = view.sync(j, dt); events(j); if (j.phase === 'flight') moodT = Math.max(moodT, .5 + Math.min(.5, j.dist / 300));
-      if (human && j.phase === 'inrun') { const t = j.timeToLip - PRESS_LEAD, k = 1 + Math.max(0, Math.min(1.1, t * .9)); $('jr').style.transform = `scale(${j.pressD !== null ? 1 : k * .6})`; $('bJump').classList.toggle('hot', Math.abs(t) < .09 && j.pressD === null); show('bJump', t < 1.6); }
+      if (human && j.phase === 'inrun') { const t = j.timeToLip - PRESS_LEAD; hint(t < 1.7 ? t : null, j.pressD !== null); }
+      braking(human && j.phase === 'outrun' && j.d > FALL_LINE && !j.fallen && !j.lateFall && j.v > 2);
       if (j.phase === 'done' && (endT += dt) > (demo ? 2.5 : 1.1)) done();
     } else if (stage === 'result' && replayT >= 0) {
       const f = view.frameAt(replayT); if (f) { const slowmo = f.phase === 'inrun' && f.s > -14 || f.phase === 'flight' && f.s < 12 ? .3 : f.phase === 'flight' && f.h < 1.6 && f.ps > 1.5 || f.phase === 'outrun' && f.ps < .5 ? .28 : 1; const end = view.frames.at(-1)!.t; if (replayT < end) replayT += dt * slowmo; view.show(f, dt * slowmo); last = f; }
@@ -165,12 +175,12 @@ async function boot() {
     if (last) { fig.root.updateMatrixWorld(); if (mode === 'drone') { if (e.camera.view?.enabled) e.camera.clearViewOffset(); drone.update(input.axes(dt), input.look, dt, turbo || input.keys.has('ShiftLeft')); fig.headVisible(true); } else if (mode === 'menu') menuCam(); else { const m: CamMode = demo || stage === 'result' ? 'tv' : stage === 'gear' ? 'aussen' : cam; cams.update(m, last, fig, dt, time, weather.gust); const rs = stage === 'result' ? Math.min(.24, (document.querySelector<HTMLElement>('.res')?.offsetHeight ?? 0) / innerHeight / 2) : m === 'tv' && human && last.phase === 'flight' ? .11 : 0; if (rs) e.camera.setViewOffset(innerWidth, innerHeight, 0, rs * innerHeight, innerWidth, innerHeight); else if (e.camera.view?.enabled) e.camera.clearViewOffset(); cls('ich', m === 'ich' && mode === 'play'); } e.focus(tmp.set(last.x, last.y + .6, last.z), last.phase === 'flight' && last.h > 3 ? 7 : 4); }
     // Trainer
     coach.apply({ ...POSES.coach, torso: 88 + Math.sin(time * 1.4) * 1.5 }); coach.raiseRight(wave); venue.waveFlag(wave, coach.hand(tmp));
-    mood += (moodT - mood) * (1 - Math.exp(-dt * 2)); crowd.mood.value = mood; fx.update(dt); e.cloudDim = 1; hud(dt, j);
+    mood += (moodT - mood) * (1 - Math.exp(-dt * 2)); crowd.mood.value = mood; fx.update(dt); e.cloudDim = 1; e.speed = cam === 'ich' && mode === 'play' && stage === 'run' && last ? Math.max(0, Math.min(1, last.speed / 90 - .3)) : mode === 'drone' ? Math.min(.6, drone.speedKmh / 260) : 0; hud(dt, j);
     const cy = e.camera.position, near = Math.max(.12, Math.min(1, 1.25 - Math.hypot(cy.x, cy.y - groundY(250), cy.z + 250) / 330)); snd.update(mode === 'drone' ? drone.speedKmh / 5 : (last?.speed ?? 0) / 3.6 * (demo ? .3 : 1), last && (last.phase === 'inrun' || last.phase === 'outrun') && !demo ? 1 : 0, mood, near * (mode === 'menu' ? .4 : 1), weather.gust, weather.rain);
     if (cam === 'ich' && mode === 'play' && weather.rain + weather.snow > .5 && stage !== 'result' && (dropT -= dt) < 0) { dropT = .22 + Math.random() * .4; const d = document.createElement('i'), s = 4 + Math.random() * 16; d.style.cssText = `left:${Math.random() * 100}%;top:${Math.random() * 100}%;width:${s}px;height:${s * 1.15}px;--d:${1 + Math.random() * 1.6}s`; d.onanimationend = () => d.remove(); $('lens').append(d); }
     e.render(dt);
     // Trainerbild, solange der Springer auf dem Balken sitzt
-    const coachOn = mode === 'play' && stage === 'bar'; show('coachTag', coachOn); if (coachOn) { const W = innerWidth, H = innerHeight, port = W < 641, w = Math.round(port ? 132 : Math.min(Math.max(W * .17, 142), 280)), h = Math.round(w / 1.5), x = 12, y = port ? 260 : 122; inset.position.copy(venue.coachPos).add(tmp.set(1.6, 1.9, 5.2)); inset.lookAt(venue.coachPos.x - .1, venue.coachPos.y + 1.35, venue.coachPos.z); const R = e.renderer; R.setScissorTest(true); R.setViewport(x, H - y - h, w, h); R.setScissor(x, H - y - h, w, h); const sm = R.shadowMap.autoUpdate; R.shadowMap.autoUpdate = false; R.render(e.scene, inset); R.shadowMap.autoUpdate = sm; R.setScissorTest(false); R.setViewport(0, 0, W, H); const t = $('coachTag'); t.style.left = x + 'px'; t.style.top = y + 'px'; }
+    const coachOn = mode === 'play' && stage === 'bar'; show('coachTag', coachOn); if (coachOn) { const W = innerWidth, H = innerHeight, port = W < 641, w = Math.round(port ? 132 : Math.min(Math.max(W * .17, 142), 280)), h = Math.round(w / 1.5), x = 12, y = port ? 260 : 122; inset.position.copy(venue.coachPos).add(tmp.set(1.6, 1.9, 5.2)); inset.lookAt(venue.coachPos.x - .1, venue.coachPos.y + 1.35, venue.coachPos.z); inset.updateMatrixWorld(); e.inset(inset, x, H - y - h, w, h); const t = $('coachTag'); t.style.left = x + 'px'; t.style.top = y + 'px'; }
   }
   await newRound(); progress(1, 'Fertig'); menu(); if (import.meta.env.DEV || location.hash === '#test') (window as any).game = { get jump() { return jump; }, get stage() { return stage; }, get mode() { return mode; }, get mood() { return mood; }, e, input, setCam, drone, save, applyWeather, makeWeather, rng, go, get last() { return lastRes; }, get light() { return light; }, get comp() { return comp; } };
   requestAnimationFrame(t => { prev = t; tick(t); $('load').classList.add('off'); setTimeout(() => $('load').remove(), 700); });

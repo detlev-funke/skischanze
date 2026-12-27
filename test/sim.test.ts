@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { HS, K, distAt, gateDistance, inrunAt, slopeAt } from '../src/hill';
-import { AOA_BODY, Jump, PRESS_LEAD, juryGate, simulate, DT } from '../src/physics';
+import { FALL_LINE, HS, K, distAt, gateDistance, inrunAt, slopeAt } from '../src/hill';
+import { AOA_BODY, Jump, PRESS_LEAD, autopilot, juryGate, simulate, DT } from '../src/physics';
 import { friction, sensibleGear, WAXES } from '../src/gear';
 import { Wind, corridor, makeWeather, rng, trafficLight } from '../src/wind';
 import { METER_VALUE, WIND_FACTOR, scoreJump } from '../src/scoring';
+import { tiltAngles } from '../src/tilt';
 import { noControls, type Athlete, type Weather } from '../src/types';
 
 const ath = (n: number, w: Weather, x: Partial<Athlete> = {}): Athlete => ({ id: 'a', name: 'A', nation: 'GER', cpu: true, suitColor: '#fff', helmetColor: '#fff', skiColor: '#fff', power: n, inrun: n, flight: n, landing: n, crouch: 40, aggression: 55, vstyle: 60, side: 50, clean: n, gear: sensibleGear(w), ...x });
@@ -39,6 +40,10 @@ describe('Physik', () => {
   it('zu viel Vorlage führt zum Sturz', () => { const w = W(), j = new Jump(ath(60, w), new Wind(w), 25, 0, 3, 0); j.start(); while (j.phase !== 'done') { const c = noControls(); c.jump = j.phase === 'inrun' && j.timeToLip <= PRESS_LEAD; if (j.phase === 'flight') c.lean = 1; j.step(c); } expect(j.result!.fall).not.toBeNull(); });
   it('ein Sturz nach der Sturzlinie zählt nicht', () => { const w = W(), j = new Jump(ath(90, w), new Wind(w), 24, 0, 3, 1); j.start(); while (j.phase !== 'done') { const c = noControls(); c.jump = j.phase === 'inrun' && j.timeToLip <= PRESS_LEAD; if (j.phase === 'flight' && j.timeToGround < .75 && j.phaseT > 2) c.land = 1; if (j.phase === 'outrun' && j.d > 306) c.lean = 1; j.step(c); } expect(j.result!.fall).toBeNull(); });
 });
+describe('Bremsen', () => {
+  const stop = (lean: number, roll: number) => { const w = W(), j = new Jump(ath(90, w), new Wind(w), 24, 0, 3, 1), r = rng(4), mem = {}; j.start(); while (j.phase !== 'done') { const c = autopilot(j, .9, r, mem); if (j.phase === 'outrun' && j.d > FALL_LINE) { c.lean = lean; c.roll = roll; } j.step(c); } return j; };
+  it('Runterziehen bremst kürzer als der automatische Schneepflug', () => { const auto = stop(0, 0), man = stop(-1, 0), sw = stop(-.8, .8); expect(auto.v).toBeLessThan(.3); expect(man.d).toBeLessThan(auto.d - 8); expect(sw.swing).toBeGreaterThan(.8); expect(man.result!.fall).toBeNull(); });
+});
 describe('Wind und Jury', () => {
   it('Ampel wird in jedem Wetter innerhalb von zwei Minuten grün', () => { for (const id of ['sun', 'rain', 'snow', 'storm', 'rainstorm', 'sunwind'] as const) for (let s = 1; s < 25; s++) { const wd = new Wind(makeWeather(id, 'random', rng(s))); let ok = false; for (let t = 0; t < 120; t += .25) ok ||= trafficLight(wd, t) === 'green'; expect(ok, id + s).toBe(true); const [a, b] = corridor(wd.w); expect(b).toBeGreaterThan(a); } });
 });
@@ -48,4 +53,12 @@ describe('Wertung', () => {
   it('perfekter Sprung bringt fast 60 Stilpunkte, Noten höchstens 20', () => { const s = scoreJump(base, 10, 1); expect(s.style).toBeGreaterThan(57); for (const j of s.judges) expect(j.total).toBeLessThanOrEqual(20); expect(s.judges.filter(j => j.dropped)).toHaveLength(2); });
   it('ohne Telemark mindestens zwei Punkte Abzug, Sturz viel mehr', () => { for (const j of scoreJump({ ...base, landType: 2 }, 10, 1).judges) expect(j.landing).toBeGreaterThanOrEqual(2); expect(scoreJump({ ...base, fall: 'landing', landQ: 0 }, 10, 1).style).toBeLessThan(27); });
   it('Rückenwind bringt Punkte, Aufwind kostet', () => { expect(scoreJump({ ...base, wind: 1 }, 10, 1).windPts).toBeCloseTo(-WIND_FACTOR, 1); expect(scoreJump({ ...base, wind: -1 }, 10, 1).windPts).toBeGreaterThan(WIND_FACTOR); });
+});
+describe('Handy neigen', () => {
+  it('Hochformat: rechte Kante tiefer gibt positiven Kippwinkel', () => { const t = tiltAngles(0, 20, 0); expect(t.roll).toBeCloseTo(20); expect(tiltAngles(60, 0, 0).roll).toBeCloseTo(0); });
+  it('Hochformat: aufrecht 0 Grad, flach 90 Grad', () => { expect(tiltAngles(90, 0, 0).pitch).toBeCloseTo(0); expect(tiltAngles(0, 0, 0).pitch).toBeCloseTo(90); });
+  it('Querformat: beide Drehrichtungen liefern dasselbe Vorzeichen', () => { // aufrecht gehalten, obere Gerätekante links (90) bzw. rechts (270)
+    expect(tiltAngles(0, -90, 90).pitch).toBeCloseTo(0); expect(tiltAngles(0, 90, 270).pitch).toBeCloseTo(0);
+    expect(tiltAngles(15, -50, 90).roll).toBeGreaterThan(5); expect(tiltAngles(-15, 50, 270).roll).toBeGreaterThan(5);
+  });
 });

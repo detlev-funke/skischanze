@@ -29,7 +29,7 @@ export async function buildForest(e: Engine, T: Terrain) {
     if (Math.max(f, edge) < .3 + r() * .5) continue;
     const v = r() < .55 ? 0 : r() < .75 ? 1 : 2, sc = (.95 + r() * .75) * (v ? 1.25 : 1) * (r() < .16 ? .55 : 1), h = HT[v] * sc, sink = h * (.16 + r() * .17) * (v === 2 ? .7 : 1);
     const y = T.height(x, s) - sink; if (s < 5 && s > -125 && Math.abs(x) < 30 && y + h > inrunAt(-s).y - 4) continue;
-    const key = Math.floor(x / C) + ',' + Math.floor(s / C); (cells.get(key) ?? cells.set(key, []).get(key)!).push([x, y, -s, h, v, r() * 4, .72 + r() * .42]); n++;
+    const key = Math.floor(x / C) + ',' + Math.floor(s / C); (cells.get(key) ?? cells.set(key, []).get(key)!).push([x, y, -s, h, v, r() * 4, (.70 + r() * .36) * (.82 + .3 * (Math.sin(x * .021 + s * .013) * Math.sin(s * .017 - x * .009) + 1) * .5)]); n++;
   }
   const VS = (shadow: boolean) => `
     vec3 rt = ${shadow ? 'normalize( cross( vec3( 0., 1., 0. ), uSun ) )' : 'normalize( vec3( cameraPosition.z - ipos.z, 0., ipos.x - cameraPosition.x ) )'};
@@ -38,13 +38,13 @@ export async function buildForest(e: Engine, T: Terrain) {
     float W = ipos.w / 3.; float sway = sin( uTime * 1.1 + ipos.x * .13 + ipos.z * .09 ) * position.y * position.y * length( uWind ) * .06;
     vec3 transformed = ipos.xyz + rt * ( position.x * W + sway ) + vec3( 0., position.y * ipos.w, 0. ) ${shadow ? '' : '+ fw * position.y * .0'};
     vT = vec2( ( uv.x * .985 + .0075 + fr ) / 4., 1. - ( ivar.x + 1. - uv.y * .997 ) / 3. );`;
-  const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaToCoverage: e.q.msaa > 0 });
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uSun: shared.sunDir, uTime: shared.time, uWind: shared.wind, uRight: shared.camRight, tm: { value: map }, tn: { value: nor }, uWet: shared.wet });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 ipos; attribute vec3 ivar; uniform vec3 uSun, uRight; uniform float uTime; uniform vec2 uWind; varying vec2 vT; varying vec3 vR, vF; varying float vTint, vH;')
       .replace('#include <begin_vertex>', VS(false) + 'vR = normalize( mat3( viewMatrix ) * rt ); vF = normalize( mat3( viewMatrix ) * fw ); vTint = ivar.z; vH = position.y;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vT; varying vec3 vR, vF; varying float vTint, vH; uniform sampler2D tm, tn; uniform vec3 uSun; uniform float uWet;')
-      .replace('#include <map_fragment>', `vec4 t = texture2D( tm, vT ); float lod = clamp( length( fwidth( vT * vec2( 1024., 2304. ) ) ) * .5 - 1., 0., 6. ); if ( t.a * ( 1. + lod * .30 ) < .42 ) discard; diffuseColor.rgb = pow( t.rgb, vec3( 1.12 + uWet * .3 ) ) * vTint * mix( .55, 1.08, smoothstep( .12, .8, vH ) ) * ( 1. - uWet * .28 );`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n#define A2C ' + (e.q.msaa > 0) + '\nvarying vec2 vT; varying vec3 vR, vF; varying float vTint, vH; uniform sampler2D tm, tn; uniform vec3 uSun; uniform float uWet;')
+      .replace('#include <map_fragment>', `vec4 t = texture2D( tm, vT ); float lod = clamp( length( fwidth( vT * vec2( 1024., 2304. ) ) ) * .5 - 1., 0., 6. ); float ta = t.a * ( 1. + lod * .30 ); diffuseColor.a = A2C ? clamp( ( ta - .42 ) / max( fwidth( ta ), .001 ) + .5, 0., 1. ) : step( .42, ta ); if ( diffuseColor.a < .02 ) discard; vec3 tc = pow( t.rgb, vec3( 1.2 + uWet * .3 ) ); float tl = dot( tc, vec3( .3, .59, .11 ) ); tc = mix( tc * vec3( .80, .98, .74 ), tc * vec3( 1.1, 1.13, 1.17 ), smoothstep( .05, .32, tl ) ); diffuseColor.rgb = tc * vTint * mix( .55, 1.08, smoothstep( .12, .8, vH ) ) * ( 1. - uWet * .28 );`)
       .replace('#include <normal_fragment_maps>', 'vec3 q = texture2D( tn, vT ).xyz * 2. - 1.; vec3 up = normalize( ( viewMatrix * vec4( 0., 1., 0., 0. ) ).xyz ); normal = normalize( vR * q.x + up * ( q.y * .8 + .25 ) + vF * q.z );')
       .replace('#include <opaque_fragment>', 'float tr = pow( max( dot( -normalize( vViewPosition ), normalize( ( viewMatrix * vec4( uSun, 0. ) ).xyz ) ), 0. ), 6. ); outgoingLight *= 1. + tr * .8;\n#include <opaque_fragment>');
   };
@@ -68,9 +68,9 @@ export async function buildCrowd(e: Engine, T: Terrain) {
   const rows: [number, number, number, number][] = []; // Seite, s, Abstand, Reihe
   for (const [sd, b] of [[-1, BANKS.left], [1, BANKS.right]] as const) for (let e2 = 3.2, k = 0; e2 < b.width - 1; e2 += 1.05, k++) for (let s = b.s0 + 3; s < b.s1 - 2; s += .62) rows.push([sd, s, e2, k]);
   const total = rows.length, keep = Math.min(1, e.q.crowd / total);
-  for (const [sd, s, e2] of rows) {
-    if (r() > keep * (1.15 - e2 / 60)) continue; const S = s + (r() - .5) * .4, hw = halfWidth(distAt(S)) + 1.2, x = sd * (hw + e2), y = groundY(S) + bankHeight(e2) - .18;
-    P.push(x, y, -S, .92 + r() * .16); V.push(Math.floor(r() * 12), r() * 100, .8 + r() * .35); n++; if (r() < .02) flags.push([x, y + 1.7, -S, r()]);
+  for (let [sd, s, e2] of rows) {
+    if (r() > keep * (1.15 - e2 / 60)) continue; e2 += (r() - .5) * .55; const S = s + (r() - .5) * .75, hw = halfWidth(distAt(S)) + 1.2, x = sd * (hw + e2), y = groundY(S) + bankHeight(e2) - .18;
+    P.push(x, y, -S, .92 + r() * .16); V.push(Math.floor(r() * 12), r() * 100, .45 + r() * r() * .75); n++; if (r() < .012) flags.push([x, y + 1.7, -S, r()]);
   }
   // Tribüne rechts mit Dach
   for (let row = 0; row < 7; row++) for (let s = 238; s < 278; s += .6) { if (r() > .85 * Math.min(1, keep * 1.8)) continue; P.push(35 + row * .85, groundY(258) + 5.6 + row * .62, -s, .95); V.push(Math.floor(r() * 12), r() * 100, .55); n++; }
@@ -78,21 +78,21 @@ export async function buildCrowd(e: Engine, T: Terrain) {
   const mood = { value: .3 }, light = { value: new THREE.Color(1, 1, 1) };
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
     fog: true, side: THREE.DoubleSide, uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), t: { value: map }, time: shared.time, mood, light },
-    vertexShader: `attribute vec4 ipos; attribute vec3 ivar; uniform float time, mood; varying vec2 vT; varying float vL;
+    vertexShader: `attribute vec4 ipos; attribute vec3 ivar; uniform float time, mood; varying vec2 vT; varying float vL, vS;
       #include <fog_pars_vertex>
       void main(){ vec3 rt = normalize( vec3( cameraPosition.z - ipos.z, 0., ipos.x - cameraPosition.x ) ); float ph = ivar.y, ex = fract( ph * 7.31 );
         float on = step( ex, mood * 1.05 ); float beat = time * ( 1.6 + fract( ph * 3.7 ) ); float ps = on * ( 1. + floor( mod( beat + ph, 3. ) ) );
         float hop = on * abs( sin( beat * 3.6 + ph ) ) * .16 * smoothstep( .3, 1., mood );
         float c = ivar.x * 4. + ps; vec2 cell = vec2( mod( c, 8. ), floor( c / 8. ) );
         vec3 p = ipos.xyz + rt * position.x * 1.31 * ipos.w + vec3( 0., ( position.y * 2.3 - .1 ) * ipos.w + hop, 0. );
-        vT = vec2( ( cell.x + uv.x * .98 + .01 ) / 8., 1. - ( cell.y + 1. - uv.y * .99 ) / 6. ); vL = ivar.z * mix( .72, 1.05, position.y );
+        vT = vec2( ( cell.x + uv.x * .98 + .01 ) / 8., 1. - ( cell.y + 1. - uv.y * .99 ) / 6. ); vL = ivar.z * mix( .42, 1.12, smoothstep( 0., .75, position.y ) ); vS = fract( ph * 5.13 );
         vec4 mvPosition = viewMatrix * vec4( p, 1. ); gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform sampler2D t; uniform vec3 light; varying vec2 vT; varying float vL;
+    fragmentShader: `uniform sampler2D t; uniform vec3 light; varying vec2 vT; varying float vL, vS;
       #include <common>
       #include <fog_pars_fragment>
-      void main(){ vec4 c = texture2D( t, vT ); if ( c.a < .45 ) discard; gl_FragColor = vec4( c.rgb * light * vL, 1. );
+      void main(){ vec4 c = texture2D( t, vT ); if ( c.a < .45 ) discard; float l = dot( c.rgb, vec3( .3, .59, .11 ) ); float skin = smoothstep( .02, .1, c.r - c.b ) * smoothstep( .12, .3, l ) * step( c.b, c.g ); c.rgb = mix( mix( vec3( l ), c.rgb, .30 + .45 * vS ), c.rgb, skin * .8 ); c.rgb *= mix( vec3( .82, .9, 1.08 ), vec3( 1. ), vS ); gl_FragColor = vec4( c.rgb * light * vL, 1. );
         #include <fog_fragment>
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

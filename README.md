@@ -17,8 +17,12 @@ Skiflug-Simulator auf der Heini-Klopfer-Skiflugschanze, gebaut mit WebGL (three.
 
 | | Handy | Tastatur |
 |---|---|---|
-| Los, Absprung, Telemark | Tasten im Bild | Leertaste |
-| Beidbeinig landen | Taste im Bild | X |
+| Los | Taste im Bild | Leertaste |
+| Absprung | rechter Touchpoint schnell nach oben (oder neu antippen) | Leertaste |
+| Balance über Neigen des Handys (Einstellungen) | Handy wie ein Lenkrad kippen | – |
+| Telemark | rechter Touchpoint schnell nach unten | Leertaste |
+| Bremsen hinter der Sturzlinie | rechter Touchpoint nach unten, seitlich als Schwung | Pfeil runter, links, rechts |
+| Beidbeinig landen | beide Touchpoints schnell nach unten | X |
 | Körper vor, zurück, links, rechts | rechter Touchpoint | Pfeiltasten |
 | Skispitzen hoch, tief | linker Touchpoint | W, S |
 | V schmaler, weiter | linker Touchpoint | A, D |

@@ -61,22 +61,22 @@ export class Figure {
     f.apply(POSES.stand); return f;
   }
   private materials(skin: THREE.Texture): Record<string, THREE.Material> {
-    const suit = new THREE.MeshStandardMaterial({ roughness: .62 }); this.bibC.width = 256; this.bibC.height = 256; const bt = new THREE.CanvasTexture(this.bibC); bt.colorSpace = THREE.SRGBColorSpace; bt.anisotropy = 4; this.uni.bib.value = bt;
+    const suit = new THREE.MeshPhysicalMaterial({ roughness: .7, sheen: .55, sheenRoughness: .45, sheenColor: 0xcfd8e6 }); this.bibC.width = 256; this.bibC.height = 256; const bt = new THREE.CanvasTexture(this.bibC); bt.colorSpace = THREE.SRGBColorSpace; bt.anisotropy = 4; this.uni.bib.value = bt;
     suit.onBeforeCompile = s => {
       Object.assign(s.uniforms, { uSuit: this.uni.suit, uAcc: this.uni.acc, uBib: this.uni.bib, uBibOn: this.uni.bibOn, uWet: this.uni.wet });
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP, vRN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position; vRN = normal;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vP, vRN; uniform vec3 uSuit, uAcc; uniform sampler2D uBib; uniform float uBibOn, uWet; float bibK = 0.;' + NOISE)
-        .replace('#include <map_fragment>', `{ vec3 p = vP; float ax = abs( p.x ); vec3 c = uSuit; vec3 dark = vec3( .035, .038, .045 );
+        .replace('#include <map_fragment>', `{ vec3 p = vP; float ax = abs( p.x ); vec3 c = mix( vec3( dot( uSuit, vec3( .3, .59, .11 ) ) ), uSuit, .84 ) * .86; vec3 ac = mix( vec3( dot( uAcc, vec3( .3, .59, .11 ) ) ), uAcc, .84 ) * .88; vec3 dark = vec3( .035, .038, .045 );
           float leg = step( p.y, .93 ), arm = step( .175, ax ) * step( .93, p.y ); float lx = ax - mix( .22, .11, clamp( ( p.y - .13 ) / .8, 0., 1. ) );
-          float side = leg * smoothstep( .036, .042, lx ); float inner = leg * smoothstep( -.036, -.042, lx ); c = mix( c, dark, inner ); c = mix( c, uAcc, side );
-          float yoke = smoothstep( 1.352, 1.356, p.y + ax * .25 ); c = mix( c, uAcc, yoke * ( 1. - arm ) ); c = mix( c, dark, arm * smoothstep( .27, .275, ax ) * ( 1. - smoothstep( .36, .365, ax ) ) ); c = mix( c, dark, ( 1. - leg ) * ( 1. - arm ) * smoothstep( .128, .132, ax ) * step( p.y, 1.3 ) );
+          float side = leg * smoothstep( .036, .042, lx ); float inner = leg * smoothstep( -.036, -.042, lx ); c = mix( c, dark, inner ); c = mix( c, ac, side );
+          float yoke = smoothstep( 1.352, 1.356, p.y + ax * .25 ); c = mix( c, ac, yoke * ( 1. - arm ) ); c = mix( c, dark, arm * smoothstep( .27, .275, ax ) * ( 1. - smoothstep( .36, .365, ax ) ) ); c = mix( c, dark, ( 1. - leg ) * ( 1. - arm ) * smoothstep( .128, .132, ax ) * step( p.y, 1.3 ) );
           float seam = min( min( abs( lx - .039 ), abs( lx + .039 ) ) + ( 1. - leg ), abs( p.y - .955 ) ); c *= .62 + .38 * smoothstep( .0008, .003, seam );
           float zip = step( 0., vRN.z ) * smoothstep( .004, .002, ax ) * step( .95, p.y ); c = mix( c, vec3( .5 ), zip * .6 );
           bibK = uBibOn * step( ax, .168 - .05 * smoothstep( 1.36, 1.47, p.y ) ) * step( 1.035, p.y ) * step( p.y, 1.452 );
           vec2 bu = vec2( ( vRN.z > 0. ? p.x : -p.x ) / .34 + .5, ( p.y - 1.03 ) / .42 ); vec3 b = texture2D( uBib, bu ).rgb; if ( abs( vRN.x ) > .8 ) b = uAcc; c = mix( c, b, bibK ); c *= .94 + .1 * nz( p * 420. ); diffuseColor.rgb = c * ( 1. - uWet * .22 ); }`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( roughness, .3, uWet * .8 );')
-        .replace('#include <normal_fragment_maps>', `{ vec3 q = vP; float k = 1. - bibK * .3; vec3 f1 = vec3( 34., 15., 34. ), f2 = vec3( 80., 34., 80. ); float e = .004; float h0 = nz( q * f1 ) + .45 * nz( q * f2 ); vec3 g = vec3( nz( ( q + vec3( e, 0, 0 ) ) * f1 ) + .45 * nz( ( q + vec3( e, 0, 0 ) ) * f2 ), nz( ( q + vec3( 0, e, 0 ) ) * f1 ) + .45 * nz( ( q + vec3( 0, e, 0 ) ) * f2 ), nz( ( q + vec3( 0, 0, e ) ) * f1 ) + .45 * nz( ( q + vec3( 0, 0, e ) ) * f2 ) ) - h0;
-          float jn = exp( -pow( ( q.y - .53 ) * 9., 2. ) ) + exp( -pow( ( q.y - .95 ) * 8., 2. ) ) + .45; normal = normalize( normal - ( viewMatrix * vec4( g, 0. ) ).xyz * 1.5 * jn * k ); }`);
+        .replace('#include <normal_fragment_maps>', `{ vec3 q = vP; float k = 1. - bibK * .3; vec3 f1 = vec3( 26., 11., 26. ), f2 = vec3( 66., 27., 66. ); float e = .004; float h0 = nz( q * f1 ) + .45 * nz( q * f2 ); vec3 g = vec3( nz( ( q + vec3( e, 0, 0 ) ) * f1 ) + .45 * nz( ( q + vec3( e, 0, 0 ) ) * f2 ), nz( ( q + vec3( 0, e, 0 ) ) * f1 ) + .45 * nz( ( q + vec3( 0, e, 0 ) ) * f2 ), nz( ( q + vec3( 0, 0, e ) ) * f1 ) + .45 * nz( ( q + vec3( 0, 0, e ) ) * f2 ) ) - h0;
+          float jn = exp( -pow( ( q.y - .53 ) * 9., 2. ) ) + exp( -pow( ( q.y - .95 ) * 8., 2. ) ) + .45; normal = normalize( normal - ( viewMatrix * vec4( g, 0. ) ).xyz * 2.3 * jn * k ); normal = normalize( normal + ( vec3( nz( q * 900. ), nz( q * 900. + 7. ), 0. ) - .5 ) * .16 * smoothstep( 6., 1., length( vViewPosition ) ) ); }`);
     };
     return { suit, skin: new THREE.MeshStandardMaterial({ map: skin, roughness: .58 }), glove: new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: .7 }), boot: new THREE.MeshStandardMaterial({ color: 0x20242b, roughness: .42 }) };
   }

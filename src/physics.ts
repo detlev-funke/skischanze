@@ -36,7 +36,7 @@ export class Jump {
   fallen: JumpResult['fall'] = null; fallT = 0; tumble = 0;
   windNow = { along: 0, cross: 0 };
   aoaSki = 0; aoaBody = 0; height = 0;
-  brake = 0;
+  brake = 0; /** Bremsschwung: -1 links, 1 rechts, 0 = Schneepflug. */ swing = 0;
   result: JumpResult | null = null;
   touch: { s: number; y: number; w: number } | null = null;
   private g; private mu; private r; private n = 0;
@@ -170,6 +170,7 @@ export class Jump {
     }
     this.lastIn = { lean: c.lean, roll: c.roll, feet: c.feet };
     A.windS += this.windNow.along * DT; A.maxH = Math.max(A.maxH, this.height);
+    if (c.land === 2 && this.landing === 1 && this.landT < .25) this.landing = 2; // zweiter Daumen kam kurz nach dem ersten
     if (c.land && !this.landing && t > 1.2 && !this.fallen) { this.landing = c.land; this.landT = 0; this.events.push('land'); }
     if (!this.fallen && !this.landing && (Math.abs(this.roll) > 52 || this.aoaBody < 13 || this.aoaBody > 88)) { this.fallen = 'air'; this.events.push('fall'); }
     if (this.height <= 0 && t > .15) this.touchdown(cr);
@@ -202,7 +203,9 @@ export class Jump {
     const before = w < FALL_LINE;
     const mu = this.fallen ? .34 : .035 + this.wind.w.snow * .012 + this.brake * .62;
     this.v += (G * Math.sin(p.a) - mu * G * Math.cos(p.a) - .0035 * this.v * this.v) * DT;
-    if (w > FALL_LINE + 6) this.brake = Math.min(1, this.brake + DT * .9);
+    // Hinter der Sturzlinie: rechter Daumen nach unten bremst sofort und kräftiger, seitlich dazu als Schwung; sonst automatischer Schneepflug
+    const pull = before || this.fallen ? 0 : clamp(-c.lean * 1.25, 0, 1);
+    if (pull > .15) { this.brake = Math.min(1.35, this.brake + DT * 2.6 * pull); this.swing += (clamp(c.roll * 1.5, -1, 1) - this.swing) * DT * 6; } else if (w > FALL_LINE + 6) this.brake += (this.brake < 1 ? DT * .9 : 0);
     this.v = Math.max(0, this.v); w += this.v * DT; this.d = w;
     const q = slopeAt(w); this.s = q.s; this.y = q.y; this.vs = this.v * Math.cos(q.a); this.vy = -this.v * Math.sin(q.a);
     this.vx *= 1 - DT * .9; this.x += this.vx * DT; this.x = clamp(this.x, -halfWidth(w) + 1.5, halfWidth(w) - 1.5);
@@ -211,13 +214,13 @@ export class Jump {
     this.telemark += ((this.landing === 1 && this.phaseT < 1.6 && !this.fallen ? 1 : 0) - this.telemark) * DT * (this.phaseT < 1.6 ? 9 : 2.2);
     if (!this.fallen) {
       const skill = a.landing / 100, h = .55 + .5 * skill + 1.3 * this.assist;
-      this.bal += (c.lean * 1.3 + this.noise.l * (.16 + wob * .3) - push * (1.25 - skill * .6) + this.bal * .7 - this.bal * h) * DT;
-      this.latBal += (c.roll * 1.3 + this.noise.r * (.16 + wob * .3) + this.latBal * .7 - this.latBal * h) * DT;
+      this.bal += ((pull > .15 ? 0 : c.lean) * 1.3 + this.noise.l * (.16 + wob * .3) - push * (1.25 - skill * .6) + this.bal * .7 - this.bal * h) * DT;
+      this.latBal += ((pull > .15 ? 0 : c.roll) * 1.3 + this.noise.r * (.16 + wob * .3) + this.latBal * .7 - this.latBal * h) * DT;
       const e = Math.hypot(this.bal, this.latBal);
       if (before) this.outBad = Math.max(this.outBad, e);
       if (e > 1) { this.fallen = before ? 'outrun' : null; this.lateFall = !before; if (!before && !this.lateDone) { this.lateDone = true; } this.fallT = 0; this.events.push('crash'); if (!before) { this.bal = this.latBal = 0; } }
     }
-    this.body = 62 - this.bal * 22 + this.brake * 14; this.ski = -q.a / RAD; this.roll = this.latBal * 18; this.vopen += ((this.brake * 3) - this.vopen) * DT * 3;
+    this.body = 62 - this.bal * 22 + this.brake * 14; this.ski = -q.a / RAD; this.roll = this.latBal * 18 + this.swing * 20 * clamp(this.v / 10, 0, 1); this.vopen += ((this.brake * 3 * (1 - Math.abs(this.swing))) - this.vopen) * DT * 3;
     if (this.v < .25 || w > OUTRUN_END) { this.phase = 'done'; this.finish(); }
   }
   lateFall = false; private lateDone = false;
