@@ -2,17 +2,19 @@ import '@fontsource/barlow/400.css'; import '@fontsource/barlow/500.css'; import
 import * as THREE from 'three';
 import { Sound } from './audio';
 import { sensibleGear } from './gear';
-import { FALL_LINE, K, groundY } from './hill';
+import * as Hill from './hill';
+import { FALL_LINE, GATE_COUNT, H, HS, K, groundY, mapS, useHill } from './hill';
 import { Input } from './input';
 import { DT, Jump, LAND_LEAD, PRESS_LEAD, autopilot, juryGate, type JumpResult } from './physics';
 import { Engine, shared, type Quality } from './render/engine';
 import { Figure, POSES } from './render/figure';
 import { Fx } from './render/fx';
-import { buildCrowd, buildForest } from './render/nature';
+import { buildForest } from './render/nature';
+import { buildCrowd } from './render/crowd';
 import { Terrain, buildTerrain } from './render/terrain';
 import { buildVenue } from './render/venue';
 import { Cameras, Drone, JumpView, type CamMode, type Frame } from './render/view';
-import { METER_VALUE, scoreJump, type Score } from './scoring';
+import { kPoints, meterValue, scoreJump, type Score } from './scoring';
 import { loadSave, writeSave } from './store';
 import type { Athlete, Weather } from './types';
 import * as UI from './ui';
@@ -29,29 +31,38 @@ const progress = (k: number, t: string) => { $('loadBar').style.width = k * 100 
 async function boot() {
   const e = new Engine($('gl') as unknown as HTMLCanvasElement, pickQuality());
   await Promise.all(['600 20px "Barlow Condensed"', '700 20px "Barlow Condensed"'].map(f => document.fonts.load(f))).catch(() => { });
-  progress(.15, 'Berge werden geladen'); const T = await Terrain.load(), slope = await buildTerrain(e, T);
-  progress(.4, 'Wald wird verschneit'); await buildForest(e, T); progress(.6, 'Publikum kommt an'); const crowd = await buildCrowd(e, T); progress(.75, 'Schanze wird präpariert'); const venue = await buildVenue(e, T);
-  progress(.85, 'Springer zieht sich um'); const fig = await Figure.create(), coach = await Figure.create(false), fx = new Fx(e); e.scene.add(fig.root, coach.root);
-  coach.dress({ ...save.athletes[0], suitColor: '#26364f', helmetColor: '#26364f' }, 0); coach.apply(POSES.coach); coach.root.position.copy(venue.coachPos); coach.root.rotation.y = -.35;
+  // ---- Schanze: alles Ortsgebundene lässt sich austauschen
+  let T!: Terrain, slope!: Awaited<ReturnType<typeof buildTerrain>>, crowd!: Awaited<ReturnType<typeof buildCrowd>>, venue!: Awaited<ReturnType<typeof buildVenue>>, built = '';
+  const pause0 = () => new Promise(r => setTimeout(r, 0)); // Ladebalken zeichnen lassen
+  async function buildWorld(id: string) {
+    useHill(id); e.newWorld(); progress(.15, `${H.place}: Berge werden geladen`); await pause0(); T = await Terrain.load(); slope = await buildTerrain(e, T);
+    progress(.4, 'Wald wird verschneit'); await pause0(); await buildForest(e, T); progress(.6, 'Publikum kommt an'); await pause0(); crowd = await buildCrowd(e, T); progress(.75, 'Schanze wird präpariert'); await pause0(); venue = await buildVenue(e, T); built = H.id; e.bakeShadows();
+  }
+  await buildWorld(S.hill).catch(async () => { S.hill = 'klopfer'; await buildWorld(S.hill); }); // ohne Netz fehlt vielleicht eine andere Schanze
+  progress(.85, 'Springer zieht sich um'); const figs = { m: await Figure.create(true, 'm'), w: await Figure.create(true, 'w') }, coach = await Figure.create(false, 'm'), fx = new Fx(e); let fig = figs.m; e.scene.add(figs.m.root, figs.w.root, coach.root); figs.w.root.visible = false;
+  /** Springer oder Springerin auf die Schanze stellen. */
+  const dress = (a: Athlete, b: number) => { fig = figs[a.sex]; figs.m.root.visible = a.sex === 'm'; figs.w.root.visible = a.sex === 'w'; fig.dress(a, b); view.fig = fig; };
+  coach.dress({ ...save.athletes[0], suitColor: '#26364f', helmetColor: '#26364f' }, 0); coach.apply(POSES.coach); const placeCoach = () => { coach.root.position.copy(venue.coachPos); coach.root.rotation.y = H.coach * .35; }; placeCoach();
   const snd = new Sound(); snd.on = !S.mute; const input = new Input($('padL'), $('padR')), view = new JumpView(fig, fx), cams = new Cameras(e, T), drone = new Drone(e, T);
 
   // ---- Zustand
   type Entry = { a: Athlete; bib: number; pts: number[]; dist: number[] };
-  let mode: 'menu' | 'play' | 'drone' = 'menu', weather: Weather, wind: Wind, base: Weather, refGate = 20, gate = 20, clock = 0, seed = (Date.now() ^ Math.random() * 1e9) | 0, r = rng(seed);
+  let mode: 'menu' | 'play' | 'drone' = 'menu', weather: Weather, wind: Wind, base: Weather, ref = { m: 20, w: 20 }, gate = 20, clock = 0, seed = (Date.now() ^ Math.random() * 1e9) | 0, r = rng(seed);
   let comp: { entries: Entry[]; order: number[]; i: number; round: number; rounds: number; train: boolean } | null = null;
   let jump: Jump | null = null, ath = save.athletes[0], bib = 1, stage: 'idle' | 'gear' | 'bar' | 'run' | 'result' = 'idle', human = false, mem: { err?: number; land?: number } = {}, ar = rng(1), cam: CamMode = S.cam;
-  let light: Light = 'red', greenT = 0, waveAt = 0, wave = 0, waved = false, cpuGo = 0, budget = 0, lastRes: { r: JumpResult; s: Score } | null = null, replayT = -1, last: Frame | null = null, paused = false, mood = .25, moodT = .25, wxKey = '', endT = 0, demo = false;
+  let light: Light = 'red', greenT = 0, waveAt = 0, wave = 0, waved = false, cpuGo = 0, budget = 0, lastRes: { r: JumpResult; s: Score } | null = null, replayT = -1, swapping = false, last: Frame | null = null, paused = false, mood = .25, moodT = .25, wxKey = '', endT = 0, demo = false;
   const sleepy = () => mode !== 'play';
 
   // ---- Wetter
   async function applyWeather(w: Weather) {
-    weather = w; wind = new Wind(w); shared.wind.value.set(w.cross, w.mean); if (wxKey !== w.id) { wxKey = w.id; await e.setWeather(w); fx.setWeather(w); crowd.light.value.setScalar(w.sky === 'sun' ? 1.25 : .62); } fig.setWet(w.rain); coach.setWet(w.rain);
+    weather = w; wind = new Wind(w); shared.wind.value.set(w.cross, w.mean); if (wxKey !== w.id) { wxKey = w.id; await e.setWeather(w); fx.setWeather(w); crowd.light.value.setScalar(w.sky === 'sun' ? 1.25 : .62); } figs.m.setWet(w.rain); figs.w.setWet(w.rain); coach.setWet(w.rain);
   }
-  const newRound = async () => { base = makeWeather(S.weather, S.wind, r); await applyWeather(base); refGate = gate = juryGate(base, sensibleGear(base)); clock = r() * 500; };
+  const jury = (w: Weather) => { const g = sensibleGear(w); ref = { m: juryGate(w, g), w: juryGate(w, g, 'w') }; };
+  const newRound = async () => { base = makeWeather(S.weather, S.wind, r); await applyWeather(base); jury(base); gate = ref.m; clock = r() * 500; };
   /** Zwischen den Sprüngen verändert sich der Wind, die Jury passt die Luke an. */
-  function drift() {
-    if (S.wind === 'calm') return; const flip = S.wind === 'random' && r() < .32; const m = (flip ? -.85 : 1) * weather.mean * (.75 + r() * .5) + (r() - .5) * .3; const w = { ...base, mean: S.wind === 'head' ? Math.max(.2, m) : S.wind === 'tail' ? Math.min(-.2, m) : Math.max(-2.6, Math.min(3, m)), cross: base.cross * (.5 + r()), seed: Math.floor(r() * 1e9) };
-    weather = w; wind = new Wind(w); shared.wind.value.set(w.cross, w.mean); gate = Math.max(refGate - 6, Math.min(refGate + 6, juryGate(w, sensibleGear(w)))); gate = Math.max(1, Math.min(30, gate));
+  function drift(sex: 'm' | 'w') {
+    if (S.wind === 'calm') { gate = ref[sex]; return; } const flip = S.wind === 'random' && r() < .32; const m = (flip ? -.85 : 1) * weather.mean * (.75 + r() * .5) + (r() - .5) * .3; const w = { ...base, mean: S.wind === 'head' ? Math.max(.2, m) : S.wind === 'tail' ? Math.min(-.2, m) : Math.max(-2.6, Math.min(3, m)), cross: base.cross * (.5 + r()), seed: Math.floor(r() * 1e9) };
+    weather = w; wind = new Wind(w); shared.wind.value.set(w.cross, w.mean); gate = Math.max(ref[sex] - 6, Math.min(ref[sex] + 6, juryGate(w, sensibleGear(w), sex))); gate = Math.max(1, Math.min(GATE_COUNT, gate));
   }
 
   // ---- Oberfläche des Sprungs
@@ -63,34 +74,40 @@ async function boot() {
   const setMode = (m: typeof mode) => { mode = m; if (m !== 'menu') e.camera.clearViewOffset(); document.body.dataset.mode = m; cls('drone', m === 'drone'); $('hud').hidden = m === 'menu'; input.reset(); $('padLT').textContent = m === 'drone' ? 'Höhe, Drehen' : 'Füße'; $('padRT').textContent = m === 'drone' ? 'Fliegen' : 'Körper'; const L = m === 'drone' ? ['hoch', 'runter', 'drehen', 'drehen', 'vor', 'zurück', 'links', 'rechts'] : ['Spitzen hoch', 'tief', 'schmal', 'V auf', 'vor', 'zurück', 'links', 'rechts']; document.querySelectorAll('.ring em').forEach((el, i) => { el.textContent = L[i]; }); show('bTurbo', m === 'drone'); if (m !== 'play') { cls('ich', false); show('bGo', false); show('coachTag', false); show('att', false); } };
 
   // ---- Ablauf
-  function menu() { comp = null; paused = false; setMode('menu'); UI.home(save.best, nav, !!installEvt); startDemo(); }
-  let installEvt: any = null; addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); installEvt = ev; if (mode === 'menu' && document.querySelector('.home')) UI.home(save.best, nav, true); });
+  function menu() { comp = null; paused = false; setMode('menu'); UI.home(save.bests[H.id] ?? 0, nav, !!installEvt); startDemo(); }
+  let installEvt: any = null; addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); installEvt = ev; if (mode === 'menu' && document.querySelector('.home')) UI.home(save.bests[H.id] ?? 0, nav, true); });
   function nav(w: string) {
     snd.unlock(); if (S.tilt !== 'off' && !input.tilt.alive) void input.tilt.ask(); input.tilt.mode = S.tilt; if (w === 'comp' || w === 'train') UI.setup(save, w === 'train', menu, () => void begin(w === 'train')); else if (w === 'ath') UI.athletes(save, '', menu, () => { }); else if (w === 'set') UI.settings(save, input.tilt, menu, q => { input.tilt.mode = S.tilt; snd.mute(S.mute); if (q) setTimeout(() => location.reload(), 150); });
-    else if (w === 'help') UI.help(menu); else if (w === 'install') { installEvt?.prompt(); installEvt = null; menu(); } else if (w === 'drone') { full(); UI.clearUi(); setMode('drone'); msg('Freier Drohnenflug', 2.4); }
+    else if (w === 'hill') UI.hills(save, menu, () => void changeHill().then(menu)); else if (w === 'help') UI.help(menu); else if (w === 'install') { installEvt?.prompt(); installEvt = null; menu(); } else if (w === 'drone') { full(); UI.clearUi(); setMode('drone'); msg('Freier Drohnenflug', 2.4); }
+  }
+  /** Auf die in den Einstellungen gewählte Schanze wechseln. */
+  async function changeHill() {
+    if (S.hill === built) return; const old = built; UI.clearUi(); $('load').classList.remove('off'); jump = null; stage = 'idle'; swapping = true;
+    try { await buildWorld(S.hill); } catch { S.hill = old; await buildWorld(old); msg('Diese Schanze braucht beim ersten Mal Internet', 3); }
+    writeSave(save); cams.setTerrain(T); drone.setTerrain(T); placeCoach(); wxKey = ''; await newRound(); swapping = false; $('load').classList.add('off');
   }
   const full = () => { if (!touch) return; const d = document.documentElement; try { void d.requestFullscreen?.().then(() => (screen.orientation as any)?.lock?.('landscape')).catch(() => { }); } catch { /* iPhone kennt kein Vollbild */ } };
-  function startDemo() { demo = true; human = false; const c = save.athletes.filter(a => a.cpu), a = structuredClone((c.length ? c : save.athletes)[Math.floor(r() * (c.length || save.athletes.length))]); a.gear = sensibleGear(weather); gate = refGate; prepare(a, 1 + Math.floor(r() * 50)); stage = 'bar'; }
+  function startDemo() { demo = true; human = false; const c = save.athletes.filter(a => a.cpu), a = structuredClone((c.length ? c : save.athletes)[Math.floor(r() * (c.length || save.athletes.length))]); a.gear = sensibleGear(weather); gate = ref[a.sex]; prepare(a, 1 + Math.floor(r() * 50)); stage = 'bar'; }
   async function begin(train: boolean) {
-    full(); UI.clearUi(); demo = false; seed = (Date.now() ^ Math.random() * 1e9) | 0; r = rng(seed); const f = train ? save.athletes.filter(a => a.id === UI.trainId(save)) : save.athletes.filter(a => S.field.includes(a.id));
+    full(); UI.clearUi(); demo = false; await changeHill(); seed = (Date.now() ^ Math.random() * 1e9) | 0; r = rng(seed); const f = train ? save.athletes.filter(a => a.id === UI.trainId(save)) : save.athletes.filter(a => S.field.includes(a.id));
     const mix = f.map(a => ({ a, k: r() })).sort((x, y) => x.k - y.k); comp = { entries: mix.map((m, i) => ({ a: m.a, bib: i + 1, pts: [], dist: [] })), order: mix.map((_, i) => i), i: 0, round: 0, rounds: train ? 1 : S.rounds, train }; await newRound(); setMode('play'); nextJumper();
   }
   const total = (x: Entry) => Math.round(x.pts.reduce((a, b) => a + b, 0) * 10) / 10, ranking = () => [...comp!.entries].filter(x => x.pts.length).sort((a, b) => total(b) - total(a));
   const entry = () => comp!.entries[comp!.order[comp!.i]];
   function nextJumper() {
-    const E = entry(); if (comp!.i > 0 || comp!.round > 0 || comp!.train && E.pts.length) drift(); human = !E.a.cpu; if (!human) E.a.gear = sensibleGear(weather); lead(); prepare(E.a, E.bib);
-    if (human) { stage = 'gear'; cls('cpu', true); $('hud').hidden = true; UI.gear(E.a, weather, comp!.train ? `Luke ${gate}` : `Startnummer ${E.bib}, ${comp!.round + 1}. Durchgang, Luke ${gate}`, () => { writeSave(save); fig.dress(E.a, E.bib); }, menu, () => { UI.clearUi(); prepare(E.a, E.bib); onBar(); }); } else { UI.clearUi(); onBar(); }
+    const E = entry(); if (comp!.i > 0 || comp!.round > 0 || comp!.train && E.pts.length) drift(E.a.sex); else gate = ref[E.a.sex]; human = !E.a.cpu; if (!human) E.a.gear = sensibleGear(weather); lead(); prepare(E.a, E.bib);
+    if (human) { stage = 'gear'; cls('cpu', true); $('hud').hidden = true; UI.gear(E.a, weather, comp!.train ? `Luke ${gate}` : `Startnummer ${E.bib}, ${comp!.round + 1}. Durchgang, Luke ${gate}`, () => { writeSave(save); dress(E.a, E.bib); }, menu, () => { UI.clearUi(); prepare(E.a, E.bib); onBar(); }); } else { UI.clearUi(); onBar(); }
   }
-  function prepare(a: Athlete, b: number) { ath = a; bib = b; fig.dress(a, b); mem = {}; ar = rng((r() * 1e9) | 0); jump = new Jump(a, wind, gate, clock, (r() * 1e9) | 0, a.cpu || demo ? .5 : S.assist); view.begin(jump); venue.setGate(gate); greenT = 0; waved = false; wave = 0; waveAt = 1.4 + r() * 2; cpuGo = .5 + r() * .8; replayT = -1; lastRes = null; last = null; endT = 0; cams.reset(); moodT = .25; input.reset(); }
+  function prepare(a: Athlete, b: number) { ath = a; bib = b; dress(a, b); mem = {}; ar = rng((r() * 1e9) | 0); jump = new Jump(a, wind, gate, clock, (r() * 1e9) | 0, a.cpu || demo ? .5 : S.assist); view.begin(jump); venue.setGate(gate); greenT = 0; waved = false; wave = 0; waveAt = 1.4 + r() * 2; cpuGo = .5 + r() * .8; replayT = -1; lastRes = null; last = null; endT = 0; cams.reset(); moodT = .25; input.reset(); }
   function onBar() {
     stage = 'bar'; $('hud').hidden = false; cls('cpu', !human); $('hBib').textContent = String(bib); $('hName').textContent = ath.name; $('hInfo').textContent = `${ath.nation}, Luke ${gate}${comp!.train ? '' : `, ${comp!.round + 1}. Durchgang`}`; for (const i of ['spOff', 'spLand', 'spDist', 'att']) show(i, false); $('spLab').textContent = 'Anlauf'; show('bGo', human); show('bSkip', !human); const l = slope.lead; if (l.y) msg(`Für Platz 1: ${num(l.x)} m`, 2.6);
   }
   /** Grüne Linie: Weite, die ungefähr zur Führung reicht. */
-  function lead() { const rk = ranking(); if (!comp || comp.train || !rk.length) { slope.lead.set(0, 0); return; } const own = total(entry()), rest = comp.round && rk[0] === entry() ? 0 : total(rk[0]) - own; const need = K + (rest - 120 - 53) / METER_VALUE; slope.lead.set(Math.round(Math.max(60, Math.min(250, need)) * 2) / 2, need > 60 ? 1 : 0); }
+  function lead() { const rk = ranking(); if (!comp || comp.train || !rk.length) { slope.lead.set(0, 0); return; } const own = total(entry()), rest = comp.round && rk[0] === entry() ? 0 : total(rk[0]) - own; const need = K + (rest - kPoints() - 53) / meterValue(); slope.lead.set(Math.round(Math.max(K * .3, Math.min(HS + 15, need)) * 2) / 2, need > K * .3 ? 1 : 0); }
   function go() { if (stage !== 'bar' || !jump) return; if (light !== 'green') { snd.beep(220, .2); msg('Ampel ist nicht grün', 1.2); return; } jump.start(); input.tilt.center(); stage = 'run'; show('bGo', false); snd.beep(990, .15); }
   function skip() { if (!jump || human || sleepy() || stage === 'result') return; jump.start(); while (jump.phase !== 'done') jump.step(autopilot(jump, .35 + .6 * (ath.flight + ath.clean) / 200, ar, mem)); clock += jump.t; done(true); }
   function done(fast = false) {
-    if (!jump) return; const res = jump.result!; if (!fast) clock += jump.t; if (demo) { startDemo(); return; } const E = entry(), sc = scoreJump(res, refGate, (r() * 1e9) | 0); E.pts.push(sc.total); E.dist.push(sc.distance); if (comp!.train) E.pts = [sc.total]; if (human && !res.fall && sc.distance > save.best) { save.best = sc.distance; writeSave(save); }
+    if (!jump) return; const res = jump.result!; if (!fast) clock += jump.t; if (demo) { startDemo(); return; } const E = entry(), sc = scoreJump(res, ref[ath.sex], (r() * 1e9) | 0); E.pts.push(sc.total); E.dist.push(sc.distance); if (comp!.train) E.pts = [sc.total]; if (human && !res.fall && sc.distance > (save.bests[H.id] ?? 0)) { save.bests[H.id] = sc.distance; writeSave(save); }
     lastRes = { r: res, s: sc }; stage = 'result'; for (const i of ['att', 'bSkip']) show(i, false); landing(false); const place = ranking().indexOf(E) + 1; venue.board([ath.name, `${num(sc.distance)} m`, `${num(sc.total)} Punkte`, comp!.train ? '' : `Platz ${place}`]); $('hud').hidden = true; cls('ich', false);
     if (fast) view.frames = []; replayT = replayStart(); const lastOne = comp!.i >= comp!.order.length - 1; UI.result(ath, res, sc, comp!.train ? '' : `Platz ${place}`, comp!.train ? 'Nochmal' : lastOne ? 'Zur Wertung' : 'Weiter', k => { if (k === 'replay') { replayT = replayStart(); cams.reset(); } else advance(); });
     if (comp!.train) { const o = document.querySelector('.res .opts')!, b = document.createElement('button'); b.className = 'btn sm'; b.textContent = 'Menü'; b.onclick = menu; o.append(b); }
@@ -100,7 +117,7 @@ async function boot() {
     const c = comp!; if (c.train) { nextJumper(); return; } if (++c.i < c.order.length) { nextJumper(); return; } const rows = () => ranking().map(x => ({ a: x.a, pts: x.pts, dist: x.dist, total: total(x) }));
     c.round++; stage = 'idle'; if (c.round < c.rounds) UI.table('Stand nach dem 1. Durchgang', rows(), '2. Durchgang', () => { c.order = ranking().reverse().map(x => c.entries.indexOf(x)); c.i = 0; void newRound().then(nextJumper); UI.clearUi(); }, c.rounds); else { snd.thump(.4, 130); moodT = 1; UI.table(`${rows()[0].a.name.replace(/[<>&"]/g, '')} gewinnt`, rows(), 'Zum Menü', menu, c.rounds); }
   }
-  function pause() { if (mode === 'menu' || paused || stage === 'gear' || stage === 'result' && mode === 'play') return; paused = true; snd.suspend(true); const resume = () => { paused = false; snd.suspend(false); }; UI.dialog(mode === 'drone' ? 'Drohne pausiert' : 'Pause', [['Weiter', 'pri', resume], ...(mode === 'drone' ? [['Wetter wechseln', '', () => { const i = LEVELS.findIndex(l => l.id === weather.id); resume(); void applyWeather(makeWeather(LEVELS[(i + 1) % (LEVELS.length - 1)].id, 'random', r)).then(() => { refGate = juryGate(weather, sensibleGear(weather)); base = weather; msg(weather.name); }); }] as [string, string, () => void]] : []), [S.mute ? 'Ton an' : 'Ton aus', '', () => { S.mute = !S.mute; snd.mute(S.mute); writeSave(save); resume(); }], ['Zum Menü', '', () => { resume(); menu(); }]]); }
+  function pause() { if (mode === 'menu' || paused || stage === 'gear' || stage === 'result' && mode === 'play') return; paused = true; snd.suspend(true); const resume = () => { paused = false; snd.suspend(false); }; UI.dialog(mode === 'drone' ? 'Drohne pausiert' : 'Pause', [['Weiter', 'pri', resume], ...(mode === 'drone' ? [['Wetter wechseln', '', () => { const i = LEVELS.findIndex(l => l.id === weather.id); resume(); void applyWeather(makeWeather(LEVELS[(i + 1) % (LEVELS.length - 1)].id, 'random', r)).then(() => { jury(weather); base = weather; msg(weather.name); }); }] as [string, string, () => void]] : []), [S.mute ? 'Ton an' : 'Ton aus', '', () => { S.mute = !S.mute; snd.mute(S.mute); writeSave(save); resume(); }], ['Zum Menü', '', () => { resume(); menu(); }]]); }
 
   // ---- Tasten
   const tap = (id: string, f: () => void) => $(id).addEventListener('pointerdown', ev => { ev.preventDefault(); snd.unlock(); f(); });
@@ -142,19 +159,19 @@ async function boot() {
   function events(j: Jump) {
     for (const ev of j.events.splice(0)) {
       if (ev === 'takeoff') { hint(null); show('spOff', true); $('spOff').querySelector('b')!.textContent = num(j.takeoffV * 3.6); snd.thump(.35, 150); if (human) { const t = j.timing; msg(t === null ? 'Absprung verpasst' : Math.abs(t) < .05 ? 'Perfekter Absprung' : t > 0 ? 'Etwas zu früh' : 'Etwas zu spät', 1.3); } moodT = .55; }
-      if (ev === 'touch' || ev === 'crash') { landing(false); if (!j.fallen || j.fallT < .1) { snd.thump(ev === 'crash' ? .9 : .6, 70); cams.shake = ev === 'crash' ? 2.2 : 1; } if (j.phase === 'outrun' && j.phaseT < .1) { show('spLand', true); $('spLand').querySelector('b')!.textContent = num(j.landV * 3.6); $('spDist').querySelector('b')!.textContent = num(Math.round(j.landW * 2) / 2); show('att', false); if (ev === 'touch') msg(`${num(Math.round(j.landW * 2) / 2)} m`, 2.4); view.mood = j.landW > 195 && ev === 'touch' ? 'cheer' : j.landW < 150 || ev === 'crash' ? 'sad' : ''; moodT = ev === 'crash' ? .15 : Math.min(1, .45 + (j.landW - 140) / 130); } if (ev === 'crash') msg(j.d > FALL_LINE && !j.fallen ? 'Sturz nach der Sturzlinie, zählt nicht' : 'Sturz', 2); }
+      if (ev === 'touch' || ev === 'crash') { landing(false); if (!j.fallen || j.fallT < .1) { snd.thump(ev === 'crash' ? .9 : .6, 70); cams.shake = ev === 'crash' ? 2.2 : 1; } if (j.phase === 'outrun' && j.phaseT < .1) { show('spLand', true); $('spLand').querySelector('b')!.textContent = num(j.landV * 3.6); $('spDist').querySelector('b')!.textContent = num(Math.round(j.landW * 2) / 2); show('att', false); if (ev === 'touch') msg(`${num(Math.round(j.landW * 2) / 2)} m`, 2.4); view.mood = j.landW > K - 5 && ev === 'touch' ? 'cheer' : j.landW < K * .75 || ev === 'crash' ? 'sad' : ''; moodT = ev === 'crash' ? .15 : Math.min(1, .45 + (j.landW / K - .7) / .65); } if (ev === 'crash') msg(j.d > FALL_LINE && !j.fallen ? 'Sturz nach der Sturzlinie, zählt nicht' : 'Sturz', 2); }
     }
   }
 
   /** Ruhiges Panorama hinter dem Menü: Blick vom Auslauf auf die Schanze, die Schanze steht rechts vom Menü. */
   function menuCam() {
-    const c = e.camera, a = Math.sin(time * .05), W = innerWidth, H = innerHeight; c.position.set(58 + a * 16, groundY(330) + 20 + a * 5, -352); c.up.set(0, 1, 0); c.lookAt(0, groundY(190) + 26, -120); c.fov = 46; c.updateProjectionMatrix(); const side = W > 700 ? Math.min(210, W * .22) : 0; if (side) c.setViewOffset(W, H, -side, 0, W, H); fig.headVisible(true);
+    const c = e.camera, a = Math.sin(time * .05), W = innerWidth, H = innerHeight; c.position.set(58 + a * 16, groundY(mapS(330)) + 20 + a * 5, -mapS(352)); c.up.set(0, 1, 0); c.lookAt(0, groundY(mapS(190)) + 26, -mapS(120)); c.fov = 46; c.updateProjectionMatrix(); const side = W > 700 ? Math.min(210, W * .22) : 0; if (side) c.setViewOffset(W, H, -side, 0, W, H); fig.headVisible(true);
   }
 
   // ---- Hauptschleife
   let prev = performance.now(), slow = 0, time = 0; const inset = new THREE.PerspectiveCamera(30, 1.5, .1, 9000), tmp = new THREE.Vector3(); let dropT = 0;
   function tick(now: number) {
-    const raw = (now - prev) / 1000; prev = now; const dt = Math.min(.05, raw); requestAnimationFrame(tick); if (paused || document.hidden) return; time += dt;
+    const raw = (now - prev) / 1000; prev = now; const dt = Math.min(.05, raw); requestAnimationFrame(tick); if (paused || swapping || document.hidden) return; time += dt;
     // Auflösung an die Leistung anpassen
     slow += (raw > .028 ? 1 : raw < .0185 ? -.35 : 0); slow = Math.max(-40, slow); if (slow > 45) { if (e.scale > .72) { e.scale = Math.max(.7, e.scale - .1); e.resize(); } else e.ao = false; slow = 0; } else if (slow <= -40 && e.scale < 1) { e.scale = Math.min(1, e.scale + .05); e.resize(); slow = 0; }
     const j = jump, auto = !human || demo; if (j && stage === 'bar') {
@@ -164,7 +181,7 @@ async function boot() {
     wave += ((waved || stage === 'run' ? 1 : 0) - wave) * (1 - Math.exp(-dt * 11)); venue.setLight(stage === 'run' ? 'green' : light);
     if (j && (stage === 'bar' || stage === 'run' || stage === 'gear')) {
       budget += dt; const c = auto ? null : input.controls(dt); while (budget >= DT) { budget -= DT; j.step(auto ? autopilot(j, .35 + .6 * (ath.flight + ath.clean) / 200, ar, mem) : c!); if (c) c.jump = false; }
-      last = view.sync(j, dt); events(j); if (j.phase === 'flight') moodT = Math.max(moodT, .5 + Math.min(.5, j.dist / 300));
+      last = view.sync(j, dt); events(j); if (j.phase === 'flight') moodT = Math.max(moodT, .5 + Math.min(.5, j.dist / K / 1.5));
       if (human && j.phase === 'inrun') { const t = j.timeToLip - PRESS_LEAD; hint(t < 1.7 ? t : null, j.pressD !== null); }
       braking(human && j.phase === 'outrun' && j.d > FALL_LINE && !j.fallen && !j.lateFall && j.v > 2);
       if (j.phase === 'done' && (endT += dt) > (demo ? 2.5 : 1.1)) done();
@@ -176,14 +193,14 @@ async function boot() {
     // Trainer
     coach.apply({ ...POSES.coach, torso: 88 + Math.sin(time * 1.4) * 1.5 }); coach.raiseRight(wave); venue.waveFlag(wave, coach.hand(tmp));
     mood += (moodT - mood) * (1 - Math.exp(-dt * 2)); crowd.mood.value = mood; fx.update(dt); e.cloudDim = 1; e.speed = cam === 'ich' && mode === 'play' && stage === 'run' && last ? Math.max(0, Math.min(1, last.speed / 90 - .3)) : mode === 'drone' ? Math.min(.6, drone.speedKmh / 260) : 0; hud(dt, j);
-    const cy = e.camera.position, near = Math.max(.12, Math.min(1, 1.25 - Math.hypot(cy.x, cy.y - groundY(250), cy.z + 250) / 330)); snd.update(mode === 'drone' ? drone.speedKmh / 5 : (last?.speed ?? 0) / 3.6 * (demo ? .3 : 1), last && (last.phase === 'inrun' || last.phase === 'outrun') && !demo ? 1 : 0, mood, near * (mode === 'menu' ? .4 : 1), weather.gust, weather.rain);
+    const cy = e.camera.position, near = Math.max(.12, Math.min(1, 1.25 - Math.hypot(cy.x, cy.y - groundY(mapS(250)), cy.z + mapS(250)) / 330)); snd.update(mode === 'drone' ? drone.speedKmh / 5 : (last?.speed ?? 0) / 3.6 * (demo ? .3 : 1), last && (last.phase === 'inrun' || last.phase === 'outrun') && !demo ? 1 : 0, mood, near * (mode === 'menu' ? .4 : 1), weather.gust, weather.rain);
     if (cam === 'ich' && mode === 'play' && weather.rain + weather.snow > .5 && stage !== 'result' && (dropT -= dt) < 0) { dropT = .22 + Math.random() * .4; const d = document.createElement('i'), s = 4 + Math.random() * 16; d.style.cssText = `left:${Math.random() * 100}%;top:${Math.random() * 100}%;width:${s}px;height:${s * 1.15}px;--d:${1 + Math.random() * 1.6}s`; d.onanimationend = () => d.remove(); $('lens').append(d); }
     e.render(dt);
     // Trainerbild, solange der Springer auf dem Balken sitzt
     const coachOn = mode === 'play' && stage === 'bar'; show('coachTag', coachOn); if (coachOn) { const W = innerWidth, H = innerHeight, port = W < 641, w = Math.round(port ? 132 : Math.min(Math.max(W * .17, 142), 280)), h = Math.round(w / 1.5), x = 12, y = port ? 260 : 122; inset.position.copy(venue.coachPos).add(tmp.set(1.6, 1.9, 5.2)); inset.lookAt(venue.coachPos.x - .1, venue.coachPos.y + 1.35, venue.coachPos.z); inset.updateMatrixWorld(); e.inset(inset, x, H - y - h, w, h); const t = $('coachTag'); t.style.left = x + 'px'; t.style.top = y + 'px'; }
   }
-  await newRound(); progress(1, 'Fertig'); menu(); if (import.meta.env.DEV || location.hash === '#test') (window as any).game = { get jump() { return jump; }, get stage() { return stage; }, get mode() { return mode; }, get mood() { return mood; }, e, input, setCam, drone, save, applyWeather, makeWeather, rng, go, get last() { return lastRes; }, get light() { return light; }, get comp() { return comp; } };
-  requestAnimationFrame(t => { prev = t; tick(t); $('load').classList.add('off'); setTimeout(() => $('load').remove(), 700); });
+  await newRound(); progress(1, 'Fertig'); menu(); if (import.meta.env.DEV || location.hash === '#test') (window as any).game = { hill: Hill, changeHill, menu, get world() { return { T, slope, crowd, venue }; }, get jump() { return jump; }, get stage() { return stage; }, get mode() { return mode; }, get mood() { return mood; }, e, input, setCam, drone, save, applyWeather, makeWeather, rng, go, get last() { return lastRes; }, get light() { return light; }, get comp() { return comp; } };
+  requestAnimationFrame(t => { prev = t; tick(t); $('load').classList.add('off'); });
   if ('serviceWorker' in navigator && import.meta.env.PROD && /^https?:/.test(location.protocol)) navigator.serviceWorker.register('./sw.js').catch(() => { });
 }
 boot().catch(err => { console.error(err); $('loadText').textContent = 'Das Spiel konnte nicht starten. Dein Browser braucht WebGL 2. ' + (err?.message ?? ''); });

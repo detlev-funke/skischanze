@@ -1,12 +1,12 @@
-/** Wertung wie beim Skifliegen: Weite, fünf Punktrichter (beste/schlechteste Note gestrichen), Wind- und Lukenausgleich. */
-import { HS, K } from './hill';
+/** Wertung nach FIS-Regeln: Weite, fünf Punktrichter (beste/schlechteste Note gestrichen), Wind- und Lukenausgleich. */
+import { H, HS, K } from './hill';
 import type { JumpResult } from './physics';
 import { rng } from './wind';
 
-export const METER_VALUE = 1.2, K_POINTS = 120;
-export const WIND_FACTOR = METER_VALUE * (HS - 36) / 20; // Punkte je m/s
+/** Skifliegen: K-Punkt 120 Punkte, je Meter 1,2. Großschanze: K-Punkt 60 Punkte, je Meter 1,8. */
+export const meterValue = () => H.fly ? 1.2 : 1.8, kPoints = () => H.fly ? 120 : 60;
+export const windFactor = () => meterValue() * (HS - 36) / 20; // Punkte je m/s
 export const TAIL_BONUS = 1.21;
-export const GATE_FACTOR = 5.2; // Punkte je Luke, aus der Simulation abgeleitet (siehe Test)
 export interface Judge { nation: string; flight: number; landing: number; outrun: number; total: number; dropped: boolean }
 export interface Score { distance: number; distPts: number; judges: Judge[]; style: number; windPts: number; gatePts: number; total: number; notes: string[] }
 
@@ -14,7 +14,7 @@ const half = (x: number) => Math.round(x * 2) / 2;
 export function scoreJump(r: JumpResult, refGate: number, seed: number): Score {
   const rand = rng(seed ^ 0x51ed), notes: string[] = [], d = r.dev;
   // Flug: höchstens 5 Punkte Abzug
-  const fl = Math.min(5, d.lean * 2.2 + d.feet * 1.9 + d.roll * 2.4 + Math.max(0, d.wobble - .5) * .75 + Math.max(0, d.drift - 3) * .12 + (r.distance < 120 ? 1.5 : r.distance < 160 ? .8 : 0));
+  const fl = Math.min(5, d.lean * 2.2 + d.feet * 1.9 + d.roll * 2.4 + Math.max(0, d.wobble - .5) * .75 + Math.max(0, d.drift - 3) * .12 + (r.distance < K * .6 ? 1.5 : r.distance < K * .8 ? .8 : 0));
   if (d.lean > .35) notes.push('Körperlage war oft zu steil oder zu flach'); if (d.feet > .35) notes.push('Ski standen unruhig in der Luft'); if (d.roll > .3) notes.push('Seitlich gekippt');
   if (d.wobble > 1.5) notes.push('Viele sichtbare Korrekturen im Flug');
   // Landung: höchstens 5 Punkte Abzug; ohne Telemark mindestens 2
@@ -32,8 +32,8 @@ export function scoreJump(r: JumpResult, refGate: number, seed: number): Score {
   });
   const o = [...judges].sort((a, b) => a.total - b.total); o[0].dropped = o[4].dropped = true;
   const style = o[1].total + o[2].total + o[3].total;
-  const distPts = K_POINTS + (r.distance - K) * METER_VALUE;
-  const windPts = Math.round(-r.wind * WIND_FACTOR * (r.wind < 0 ? TAIL_BONUS : 1) * 10) / 10;
-  const gatePts = Math.round((refGate - r.gate) * GATE_FACTOR * 10) / 10;
+  const distPts = kPoints() + (r.distance - K) * meterValue();
+  const windPts = Math.round(-r.wind * windFactor() * (r.wind < 0 ? TAIL_BONUS : 1) * 10) / 10;
+  const gatePts = Math.round((refGate - r.gate) * H.gateFactor * 10) / 10;
   return { distance: r.distance, distPts, judges, style, windPts, gatePts, total: Math.max(0, Math.round((distPts + style + windPts + gatePts) * 10) / 10), notes };
 }

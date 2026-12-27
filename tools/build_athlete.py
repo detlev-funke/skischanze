@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Springer als GLB: Kopf, Anzug, Handschuhe, Schuhe mit reduziertem Skelett. build_athlete.py <ara3d-data/assets> <ziel.glb>"""
+"""Springer als GLB: Kopf, Anzug, Handschuhe, Schuhe mit reduziertem Skelett. build_athlete.py <ara3d-data/assets> <ziel.glb> [w]"""
 import sys, json, struct, numpy as np
 from mh import *
-root, out = sys.argv[1:3]; m = MH(root); T = m.tm['targets']
-P = m.shape({'macrodetails/caucasian-male-young': 1, 'macrodetails/universal-male-young-averagemuscle-minweight': .62, 'macrodetails/universal-male-young-averagemuscle-averageweight': .38})
+root, out = sys.argv[1:3]; X = 'female' if sys.argv[3:] == ['w'] else 'male'; m = MH(root); T = m.tm['targets']
+P = m.shape({f'macrodetails/caucasian-{X}-young': 1, f'macrodetails/universal-{X}-young-averagemuscle-minweight': .62, f'macrodetails/universal-{X}-young-averagemuscle-averageweight': .38,
+             **({'breast/female-young-averagemuscle-minweight-mincup-maxfirmness': .62, 'breast/female-young-averagemuscle-averageweight-mincup-maxfirmness': .38} if X == 'female' else {})})
 W = reduce_weights(m)
 R = m.A['regions']; F = m.F
 fr = R[F]; fmaj = np.array([np.bincount(x, minlength=256).argmax() for x in fr])

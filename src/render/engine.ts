@@ -100,6 +100,17 @@ export class Engine {
   }
   /** Kleines Zusatzbild (Trainer) über dem fertigen Hauptbild. */
   inset(cam: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number) { const a = this.renderer.shadowMap.autoUpdate; this.renderer.shadowMap.autoUpdate = false; this.small.render(this.scene, cam, shared.time.value, 0, this.look, { x, y, w, h }); this.renderer.shadowMap.autoUpdate = a; }
+  /** Alles, was zur gewählten Schanze gehört; wird beim Wechsel ersetzt. */
+  world = new THREE.Group();
+  newWorld() {
+    this.scene.remove(this.world); this.world.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); for (const q of Array.isArray(m.material) ? m.material : [m.material]) { const t = q as THREE.MeshStandardMaterial; if (t.map && !t.map.userData.shared) t.map.dispose(); q.dispose(); } m.customDepthMaterial?.dispose(); (m.userData.own as THREE.Texture[] | undefined)?.forEach(t => t.dispose()); });
+    this.world = new THREE.Group(); this.scene.add(this.world); return this.world;
+  }
+  private texs = new Map<string, Promise<THREE.Texture>>();
+  /** Textur einmal laden und für alle Schanzen behalten. */
+  load(file: string, o: { srgb?: boolean; repeat?: boolean; an?: number } = {}) {
+    let p = this.texs.get(file); if (!p) this.texs.set(file, p = new THREE.TextureLoader().loadAsync(ASSET(file)).then(t => { if (o.srgb) t.colorSpace = THREE.SRGBColorSpace; if (o.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = Math.min(o.an ?? 4, this.renderer.capabilities.getMaxAnisotropy()); t.userData.shared = true; return t; })); return p;
+  }
   render(dt: number) {
     shared.time.value += dt; this.sun.intensity = this.sunBase * this.cloudDim; this.camera.updateMatrixWorld(); shared.camRight.value.setFromMatrixColumn(this.camera.matrixWorld, 0);
     this.post.render(this.scene, this.camera, shared.time.value, this.speed, this.look);

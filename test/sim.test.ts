@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { FALL_LINE, HS, K, distAt, gateDistance, inrunAt, slopeAt } from '../src/hill';
+import { FALL_LINE, HILLS, HS, K, OUTRUN_END, useHill, distAt, gateDistance, inrunAt, slopeAt } from '../src/hill';
 import { AOA_BODY, Jump, PRESS_LEAD, autopilot, juryGate, simulate, DT } from '../src/physics';
 import { friction, sensibleGear, WAXES } from '../src/gear';
 import { Wind, corridor, makeWeather, rng, trafficLight } from '../src/wind';
-import { METER_VALUE, WIND_FACTOR, scoreJump } from '../src/scoring';
+import { meterValue, scoreJump, windFactor } from '../src/scoring';
+import { defaults, upgrade } from '../src/store';
 import { tiltAngles } from '../src/tilt';
 import { noControls, type Athlete, type Weather } from '../src/types';
 
-const ath = (n: number, w: Weather, x: Partial<Athlete> = {}): Athlete => ({ id: 'a', name: 'A', nation: 'GER', cpu: true, suitColor: '#fff', helmetColor: '#fff', skiColor: '#fff', power: n, inrun: n, flight: n, landing: n, crouch: 40, aggression: 55, vstyle: 60, side: 50, clean: n, gear: sensibleGear(w), ...x });
+const ath = (n: number, w: Weather, x: Partial<Athlete> = {}): Athlete => ({ id: 'a', name: 'A', nation: 'GER', cpu: true, sex: 'm', suitColor: '#fff', helmetColor: '#fff', skiColor: '#fff', power: n, inrun: n, flight: n, landing: n, crouch: 40, aggression: 55, vstyle: 60, side: 50, clean: n, gear: sensibleGear(w), ...x });
 const W = (mean = 0, gust = .15): Weather => ({ ...makeWeather('sun', 'calm', rng(1)), mean, gust, cross: 0 });
 const dist = (w: Weather, gate: number, x: Partial<Athlete> = {}) => simulate(new Jump(ath(85, w, x), new Wind(w), gate, 0, 5, .5), .92, 4);
 
@@ -49,10 +50,10 @@ describe('Wind und Jury', () => {
 });
 describe('Wertung', () => {
   const base = { distance: 200, takeoffKmh: 105, landingKmh: 120, timing: 0, landType: 1 as const, fall: null, wind: 0, gate: 10, flightTime: 6, maxHeight: 5, dev: { lean: 0, feet: 0, roll: 0, wobble: 0, drift: 0 }, landQ: 1, outrunQ: 1 };
-  it('K-Punkt gibt 120 Punkte, je Meter 1,2', () => { expect(scoreJump(base, 10, 1).distPts).toBe(120); expect(scoreJump({ ...base, distance: 210 }, 10, 1).distPts).toBeCloseTo(120 + 10 * METER_VALUE); });
+  it('K-Punkt gibt 120 Punkte, je Meter 1,2', () => { expect(scoreJump(base, 10, 1).distPts).toBe(120); expect(scoreJump({ ...base, distance: 210 }, 10, 1).distPts).toBeCloseTo(120 + 10 * meterValue()); });
   it('perfekter Sprung bringt fast 60 Stilpunkte, Noten höchstens 20', () => { const s = scoreJump(base, 10, 1); expect(s.style).toBeGreaterThan(57); for (const j of s.judges) expect(j.total).toBeLessThanOrEqual(20); expect(s.judges.filter(j => j.dropped)).toHaveLength(2); });
   it('ohne Telemark mindestens zwei Punkte Abzug, Sturz viel mehr', () => { for (const j of scoreJump({ ...base, landType: 2 }, 10, 1).judges) expect(j.landing).toBeGreaterThanOrEqual(2); expect(scoreJump({ ...base, fall: 'landing', landQ: 0 }, 10, 1).style).toBeLessThan(27); });
-  it('Rückenwind bringt Punkte, Aufwind kostet', () => { expect(scoreJump({ ...base, wind: 1 }, 10, 1).windPts).toBeCloseTo(-WIND_FACTOR, 1); expect(scoreJump({ ...base, wind: -1 }, 10, 1).windPts).toBeGreaterThan(WIND_FACTOR); });
+  it('Rückenwind bringt Punkte, Aufwind kostet', () => { expect(scoreJump({ ...base, wind: 1 }, 10, 1).windPts).toBeCloseTo(-windFactor(), 1); expect(scoreJump({ ...base, wind: -1 }, 10, 1).windPts).toBeGreaterThan(windFactor()); });
 });
 describe('Handy neigen', () => {
   it('Hochformat: rechte Kante tiefer gibt positiven Kippwinkel', () => { const t = tiltAngles(0, 20, 0); expect(t.roll).toBeCloseTo(20); expect(tiltAngles(60, 0, 0).roll).toBeCloseTo(0); });
@@ -60,5 +61,22 @@ describe('Handy neigen', () => {
   it('Querformat: beide Drehrichtungen liefern dasselbe Vorzeichen', () => { // aufrecht gehalten, obere Gerätekante links (90) bzw. rechts (270)
     expect(tiltAngles(0, -90, 90).pitch).toBeCloseTo(0); expect(tiltAngles(0, 90, 270).pitch).toBeCloseTo(0);
     expect(tiltAngles(15, -50, 90).roll).toBeGreaterThan(5); expect(tiltAngles(-15, 50, 270).roll).toBeGreaterThan(5);
+  });
+});
+describe('Alle Schanzen', () => {
+  const REF: Record<string, [number, number]> = { oberstdorf: [59.52, 103.51], garmisch: [62.32, 107.64], innsbruck: [59.85, 103.32], bischofshofen: [62.36, 107.61], planica: [102, 170.45], vikersund: [102.24, 170.47] };
+  for (const h of HILLS) it(`${h.place} (HS ${h.HS}): Profil, Luken, Weiten, Wertung`, () => {
+    try {
+      useHill(h.id); if (REF[h.id]) { const p = slopeAt(h.K); expect(-p.y).toBeCloseTo(REF[h.id][0], -0.5); expect(Math.abs(p.s - REF[h.id][1])).toBeLessThan(1); }
+      expect(gateDistance(h.gates)).toBeCloseTo(h.inrunLen); const e = inrunAt(h.inrunLen); expect(e.y).toBeGreaterThan(h.inrunLen * .35);
+      const w = W(), g = sensibleGear(w); for (const sex of ['m', 'w'] as const) { const gate = juryGate(w, g, sex); expect(gate).toBeGreaterThan(3); expect(gate).toBeLessThan(h.gates - 3); const j = new Jump({ ...ath(80, w), sex }, new Wind(w), gate, 0, 5, .5), r = simulate(j, .92, 4); expect(r.distance).toBeGreaterThan(h.HS * .88); expect(r.distance).toBeLessThan(h.HS * 1.03); expect(j.v).toBeLessThan(.5); expect(j.d).toBeLessThan(OUTRUN_END); }
+      expect(scoreJump({ distance: h.K, takeoffKmh: 0, landingKmh: 0, timing: 0, landType: 1, fall: null, wind: 0, gate: 10, flightTime: 5, maxHeight: 4, dev: { lean: 0, feet: 0, roll: 0, wobble: 0, drift: 0 }, landQ: 1, outrunQ: 1 }, 10, 1).distPts).toBe(h.fly ? 120 : 60);
+    } finally { useHill('klopfer'); }
+  });
+});
+describe('Gespeicherter Stand', () => {
+  it('alter Stand bekommt neue Namen und Springerinnen, eigene Einträge und Bestweite bleiben', () => {
+    const own = { ...defaults().athletes[0], name: 'Mein Springer' } as any; delete own.sex; const s = upgrade({ athletes: [own, { ...own, id: 'c1', name: 'Matthias Hochegger', cpu: true }, { ...own, id: 'c2', name: 'Umbenannt', cpu: true }], settings: { field: ['p1', 'c1', 'c2'] }, best: 231.5 });
+    const n = s.athletes.map(a => a.name); expect(n).toContain('Mein Springer'); expect(n).toContain('Umbenannt'); expect(n).not.toContain('Matthias Hochegger'); expect(s.athletes.filter(a => a.sex === 'w').length).toBeGreaterThan(8); expect(s.bests.klopfer).toBe(231.5); expect(s.settings.field.every(i => s.athletes.some(a => a.id === i))).toBe(true); expect(upgrade(structuredClone(s)).athletes).toHaveLength(s.athletes.length);
   });
 });

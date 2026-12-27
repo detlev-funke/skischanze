@@ -1,6 +1,6 @@
 /** Übersetzt den Simulationszustand in Haltung, Kamera und Effekte; zeichnet für die Wiederholung auf. */
 import * as THREE from 'three';
-import { gateDistance, groundY, halfWidth, inrunAt, slopeAt } from '../hill';
+import { groundY, halfWidth, inrunAt, mapS, mapW, slopeAt } from '../hill';
 import type { Jump } from '../physics';
 import { POSES, Figure, flightPose, mixPose, type Pose } from './figure';
 import type { Fx } from './fx';
@@ -39,6 +39,7 @@ export class JumpView {
 }
 
 export class Cameras {
+  setTerrain(T: Terrain) { this.T = T; this.cut = true; }
   private pos = new V(); private look = new V(); private fov = 55; private cut = true; private last = ''; shake = 0; private pitch = 0;
   constructor(private e: Engine, private T: Terrain) { }
   reset() { this.cut = true; }
@@ -59,10 +60,10 @@ export class Cameras {
       const p = new V(P.x + sx, P.y + 1 + up + back * Math.sin(a) * .9, P.z + back * Math.cos(a)); const l = new V(P.x + (fl ? .25 : 0), P.y + .8 - (fl ? 2.1 : Math.sin(a) * 4.5), P.z - (fl ? 3.2 : 4 * Math.cos(a))); this.put(p, l, 56 + sp * 9, f.phase === 'gate' ? 4 : 22, dt, 'aussen');
     } else {
       const far = (cam: THREE.Vector3, size: number, k: string, off = .9) => { const L = P.clone(); L.y += off; const d = cam.distanceTo(L); this.put(cam, L, clamp(2 * Math.atan(size / 2 / d) * 57.3, 5, 60), 100, dt, 'tv' + k); };
-      if (f.phase === 'gate') { const g = inrunAt(gateDistance(15)); void g; far(new V(-3.4, P.y - .4, P.z - 5.2), 3.4, 'g', .8); }
+      if (f.phase === 'gate') { far(new V(-3.4, P.y - .4, P.z - 5.2), 3.4, 'g', .8); }
       else if (f.phase === 'inrun' && f.s < -34) far(new V(9.5, inrunAt(38).y + 3.5, 26), 7, 'i'); else if (f.phase === 'inrun' || f.phase === 'flight' && f.s < 22) far(new V(-9.5, 1.6, -10), 5.2, 't', .7);
-      else if (f.phase === 'flight' && f.s < 118) far(new V(-(halfWidth(90) + 9), slopeAt(90).y + 11, -80), 7.5, 'f1'); else if (f.phase === 'flight' || f.phase === 'outrun' && f.s < 215) far(new V(halfWidth(210) + 13, groundY(168) + 9, -172), 8, 'f2');
-      else far(new V(-7, groundY(335) + 2.2, -332), 6.5, 'o', .7);
+      else if (f.phase === 'flight' && f.s < mapS(118)) far(new V(-(halfWidth(mapW(90)) + 9), slopeAt(mapW(90)).y + 11, -mapS(80)), 7.5, 'f1'); else if (f.phase === 'flight' || f.phase === 'outrun' && f.s < mapS(215)) far(new V(halfWidth(mapW(210)) + 13, groundY(mapS(168)) + 9, -mapS(172)), 8, 'f2');
+      else far(new V(-7, groundY(mapS(335)) + 2.2, -mapS(332)), 6.5, 'o', .7);
     }
     this.shake *= Math.exp(-dt * 5);
   }
@@ -72,6 +73,7 @@ export class Cameras {
 export class Drone {
   p = new V(-26, -4, -40); v = new V(); yaw = -.35; pitch = -.18; private bank = 0; private nod = 0; speedKmh = 0;
   constructor(private e: Engine, private T: Terrain) { }
+  setTerrain(T: Terrain) { this.T = T; this.p.set(-26, -4, -40); this.v.set(0, 0, 0); this.yaw = -.35; this.pitch = -.18; }
   update(a: { lx: number; ly: number; rx: number; ry: number }, look: { x: number; y: number }, dt: number, turbo: boolean) {
     this.yaw -= a.lx * dt * 1.5 + look.x * .0042; this.pitch = clamp(this.pitch - look.y * .0036, -1.45, .9); look.x = look.y = 0; const m = turbo ? 48 : 21, sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const t = new V((-sy * a.ry + cy * a.rx) * m, a.ly * m * .5, (-cy * a.ry - sy * a.rx) * m); this.v.lerp(t, 1 - Math.exp(-dt * 1.9)); this.p.addScaledVector(this.v, dt); this.p.x = clamp(this.p.x, -1050, 1050); this.p.z = clamp(this.p.z, -1250, 950);

@@ -1,5 +1,5 @@
 {
-  "id": "./", "name": "Skiflug Oberstdorf", "short_name": "Skiflug", "lang": "de", "description": "Skifliegen auf der Heini-Klopfer-Skiflugschanze: Wettkampf, Wetter, Material und freier Drohnenflug.",
+  "id": "./", "name": "Skiflug", "short_name": "Skiflug", "lang": "de", "description": "Skispringen und Skifliegen auf sieben echten Schanzen: Wettkampf, Wetter, Material und freier Drohnenflug.",
   "start_url": "./", "scope": "./", "display": "fullscreen", "display_override": ["fullscreen", "standalone"], "orientation": "landscape", "background_color": "#dfe9f2", "theme_color": "#0a3f7d", "categories": ["games", "sports"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

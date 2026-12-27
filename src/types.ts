@@ -3,7 +3,7 @@ export const noControls = (): Controls => ({ lean: 0, roll: 0, feet: 0, v: 0, ju
 
 /** Fähigkeiten und Stil eines Springers. Regler 0..100, bei Stilreglern ist 50 die Mitte. */
 export interface Athlete {
-  id: string; name: string; nation: string; cpu: boolean;
+  id: string; name: string; nation: string; cpu: boolean; sex: 'm' | 'w';
   suitColor: string; helmetColor: string; skiColor: string;
   power: number; inrun: number; flight: number; landing: number;
   crouch: number;      // 0 = tiefe Hocke, 100 = hohe Hocke

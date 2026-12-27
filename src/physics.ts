@@ -1,5 +1,5 @@
 /** Sprungsimulation: reine Rechenlogik ohne Darstellung, fester Zeitschritt. */
-import { ALPHA, FALL_LINE, OUTRUN_END, distAt, gateDistance, halfWidth, inrunAt, inrunCurvature, slopeAt } from './hill';
+import { ALPHA, FALL_LINE, GATE_COUNT, HS, OUTRUN_END, distAt, gateDistance, halfWidth, inrunAt, inrunCurvature, slopeAt } from './hill';
 import { friction, gearOf } from './gear';
 import type { Athlete, Controls, Weather } from './types';
 import { Wind, rng } from './wind';
@@ -19,6 +19,8 @@ export interface JumpResult {
   dev: { lean: number; feet: number; roll: number; wobble: number; drift: number }; landQ: number; outrunQ: number;
 }
 
+/** Masse mit Ausrüstung (kg), Stirnfläche und Sprungkraft im Verhältnis zur ersten Zeile. */
+const BODY = { m: { mass: 72, area: 1, power: 1 }, w: { mass: 58, area: .86, power: .91 } };
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
 export class Jump {
@@ -92,10 +94,10 @@ export class Jump {
     const h = .25 + .6 * this.assist;
     this.bal = clamp(this.bal - this.bal * h * DT * 2, -1.2, 1.2); this.latBal = clamp(this.latBal - this.latBal * h * DT * 2, -1.2, 1.2);
     const err = Math.min(1, Math.hypot(this.bal, this.latBal));
-    const cda = (.215 - .045 * this.crouch - .012 * skill) * this.g.suit.inrun * (1 + err * .28) * (1 + this.extend * 1.2);
+    const cda = (.215 - .045 * this.crouch - .012 * skill) * this.g.suit.inrun * (1 + err * .28) * (1 + this.extend * 1.2) * BODY[a.sex].area;
     const w = this.v + this.windNow.along * .35;
     const mu = this.mu * (1 + err * .5) * (1.06 - .06 * skill);
-    this.v += (G * Math.sin(p.a) - mu * (G * Math.cos(p.a) + this.v * this.v * curv) - .5 * RHO * cda * w * w / 72) * DT;
+    this.v += (G * Math.sin(p.a) - mu * (G * Math.cos(p.a) + this.v * this.v * curv) - .5 * RHO * cda * w * w / BODY[a.sex].mass) * DT;
     this.d -= this.v * DT;
     this.comp = curv * this.v * this.v / G;
     if (c.jump && this.pressD === null && this.phaseT > .8) { this.pressD = this.timeToLip; this.events.push('press'); }
@@ -108,7 +110,7 @@ export class Jump {
     const a = this.a, tim = this.pressD === null ? null : this.pressD - PRESS_LEAD; // >0 zu früh, <0 zu spät
     const q = tim === null ? 0 : .22 + .5 * Math.exp(-((tim / .11) ** 2)) + .28 * Math.exp(-((tim / .32) ** 2));
     // tiefe Hocke ist schneller, verlangt aber mehr Kraft
-    const vn = q * (1.95 + .75 * a.power / 100) * this.g.boots.power * (1 - .07 * this.crouch * (1.25 - a.power / 100));
+    const vn = q * BODY[a.sex].power * (1.95 + .75 * a.power / 100) * this.g.boots.power * (1 - .07 * this.crouch * (1.25 - a.power / 100));
     this.takeoffV = this.v; this.timing = tim;
     this.vs = this.v * Math.cos(ALPHA) + vn * Math.sin(ALPHA); this.vy = -this.v * Math.sin(ALPHA) + vn * Math.cos(ALPHA);
     this.s = 0; this.y = 0; this.x = 0;
@@ -152,7 +154,7 @@ export class Jump {
     // --- Aerodynamik
     const vEff = .905 + .095 * Math.sin(clamp(this.vopen / 15, 0, 1.35) * Math.PI / 2); // V trägt mehr als H
     const pol = (al: number, st: number) => al <= 0 ? al / 30 * .4 : al < st ? Math.sin(al / st * Math.PI / 2) : Math.max(.35, 1 - ((al - st) / 26) ** 2);
-    const wetL = 1 - g.suit.soak * W.rain * .035, m = 71 + g.suit.soak * W.rain * 1.1;
+    const wetL = 1 - g.suit.soak * W.rain * .035, m = (BODY[a.sex].mass - 1 + g.suit.soak * W.rain * 1.1) / BODY[a.sex].area;
     const cl = (.60 * pol(this.aoaSki, 34) * g.skis.lift + .40 * pol(this.aoaBody, 44) * g.suit.lift) * vEff * wetL * (.955 + .045 * skill) * Math.cos(this.roll * RAD);
     const sinS = Math.sin(clamp(this.aoaSki, 0, 90) * RAD), sinB = Math.sin(clamp(this.aoaBody, 0, 90) * RAD);
     const cd = .10 + (.55 * sinS * sinS * g.skis.drag + 1.03 * sinB * sinB * g.suit.drag) * (1.02 - .04 * skill) + (this.vopen > 17 ? (this.vopen - 17) * .012 : 0) - (this.vopen < 9 ? .012 : 0);
@@ -205,11 +207,11 @@ export class Jump {
     this.v += (G * Math.sin(p.a) - mu * G * Math.cos(p.a) - .0035 * this.v * this.v) * DT;
     // Hinter der Sturzlinie: rechter Daumen nach unten bremst sofort und kräftiger, seitlich dazu als Schwung; sonst automatischer Schneepflug
     const pull = before || this.fallen ? 0 : clamp(-c.lean * 1.25, 0, 1);
-    if (pull > .15) { this.brake = Math.min(1.35, this.brake + DT * 2.6 * pull); this.swing += (clamp(c.roll * 1.5, -1, 1) - this.swing) * DT * 6; } else if (w > FALL_LINE + 6) this.brake += (this.brake < 1 ? DT * .9 : 0);
+    if (pull > .15) { this.brake = Math.min(1.35, this.brake + DT * 2.6 * pull); this.swing += (clamp(c.roll * 1.5, -1, 1) - this.swing) * DT * 6; } else if (w > FALL_LINE + 6) this.brake += (this.brake < 1.1 ? DT * 1.15 : 0);
     this.v = Math.max(0, this.v); w += this.v * DT; this.d = w;
     const q = slopeAt(w); this.s = q.s; this.y = q.y; this.vs = this.v * Math.cos(q.a); this.vy = -this.v * Math.sin(q.a);
     this.vx *= 1 - DT * .9; this.x += this.vx * DT; this.x = clamp(this.x, -halfWidth(w) + 1.5, halfWidth(w) - 1.5);
-    const push = Math.max(0, (p.a - q.a) * 0 + (w > 225 && w < 300 ? .24 : 0));
+    const push = Math.max(0, (p.a - q.a) * 0 + (w > HS - 10 && w < FALL_LINE - 5 ? .24 : 0));
     this.comp += (push * 1.5 + (this.landing === 1 && this.phaseT < 1.3 ? .35 : .12) - this.comp) * DT * 3;
     this.telemark += ((this.landing === 1 && this.phaseT < 1.6 && !this.fallen ? 1 : 0) - this.telemark) * DT * (this.phaseT < 1.6 ? 9 : 2.2);
     if (!this.fallen) {
@@ -249,7 +251,7 @@ export function autopilot(j: Jump, skill: number, r: () => number, mem: { err?: 
     const d = j.dev; c.lean = clamp(-d.lean * 1.1 * k, -1, 1); c.feet = clamp(-d.feet * 1.1 * k, -1, 1); c.roll = clamp(-d.roll * 1.2 * k, -1, 1);
     c.v = clamp((14 - (5 + j.a.vstyle / 100 * 15)) / 6, -1, 1) * k;
     mem.land ??= LAND_LEAD + (r() - .5) * .5 * (1.1 - skill);
-    if (j.timeToGround < mem.land && j.phaseT > 2) c.land = j.dist > 242 && r() < .5 ? 2 : 1;
+    if (j.timeToGround < mem.land && j.phaseT > 2) c.land = j.dist > HS + 7 && r() < .5 ? 2 : 1;
   } else if (j.phase === 'outrun') { c.lean = clamp(-j.bal * 3 * k, -1, 1); c.roll = clamp(-j.latBal * 3 * k, -1, 1); }
   return c;
 }
@@ -259,11 +261,9 @@ export function simulate(j: Jump, skill: number, seed: number): JumpResult {
   return j.result ?? j.finish();
 }
 
-const refAthlete = (w: Weather, gear: Athlete['gear']): Athlete => ({ id: '', name: '', nation: '', cpu: true, suitColor: '', helmetColor: '', skiColor: '', power: 80, inrun: 80, flight: 80, landing: 80, crouch: 40, aggression: 55, vstyle: 60, side: 50, clean: 90, gear });
-/** Jury: höchste Luke, bei der ein sehr guter Sprung etwa bei 226 m landet. */
-export function juryGate(w: Weather, gear: Athlete['gear'], target = 226): number {
-  const calm = { ...w, gust: Math.min(.2, w.gust), cross: 0 };
-  let best = 1;
-  for (let g = 1; g <= 30; g++) { const j = new Jump(refAthlete(w, gear), new Wind(calm), g, 0, 5, .5); if (simulate(j, .92, 4).distance <= target) best = g; else break; }
-  return best;
+const refAthlete = (gear: Athlete['gear'], sex: Athlete['sex']): Athlete => ({ id: '', name: '', nation: '', cpu: true, sex, suitColor: '', helmetColor: '', skiColor: '', power: 80, inrun: 80, flight: 80, landing: 80, crouch: 40, aggression: 55, vstyle: 60, side: 50, clean: 90, gear });
+/** Jury: höchste Luke, bei der ein sehr guter Sprung knapp vor HS landet. */
+export function juryGate(w: Weather, gear: Athlete['gear'], sex: Athlete['sex'] = 'm', target = HS * .962): number {
+  const wd = new Wind({ ...w, gust: Math.min(.2, w.gust), cross: 0 }), ok = (g: number) => simulate(new Jump(refAthlete(gear, sex), wd, g, 0, 5, .5), .92, 4).distance <= target;
+  let lo = 1, hi = GATE_COUNT; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ok(m)) lo = m; else hi = m - 1; } return lo;
 }

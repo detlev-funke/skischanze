@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Athlete } from '../types';
 import { SKIS } from '../gear';
+import { H } from '../hill';
 import { ASSET } from './engine';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), RAD = Math.PI / 180;
@@ -41,8 +42,8 @@ export const mixPose = (a: Pose, b: Pose, t: number): Pose => { const o = {} as 
 const NOISE = `float hh(vec3 p){ p = fract( p * .3183099 + .1 ); p *= 17.; return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) ); }
 float nz(vec3 x){ vec3 i = floor( x ), f = fract( x ); f = f*f*(3.-2.*f); return mix( mix( mix( hh(i), hh(i+vec3(1,0,0)), f.x ), mix( hh(i+vec3(0,1,0)), hh(i+vec3(1,1,0)), f.x ), f.y ), mix( mix( hh(i+vec3(0,0,1)), hh(i+vec3(1,0,1)), f.x ), mix( hh(i+vec3(0,1,1)), hh(i+vec3(1,1,1)), f.x ), f.y ), f.z ); }`;
 
-let proto: Promise<{ scene: THREE.Group; extras: any; skin: THREE.Texture }> | null = null;
-const load = () => proto ??= Promise.all([new GLTFLoader().loadAsync(ASSET('athlete.glb')), new THREE.TextureLoader().loadAsync(ASSET('skin.webp'))]).then(([g, t]) => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return { scene: g.scene, extras: (g.parser.json as any).extras, skin: t }; });
+const proto: Partial<Record<'m' | 'w', Promise<{ scene: THREE.Group; extras: any; skin: THREE.Texture }>>> = {};
+const load = (x: 'm' | 'w') => proto[x] ??= Promise.all([new GLTFLoader().loadAsync(ASSET(x === 'w' ? 'athlete_w.glb' : 'athlete.glb')), new THREE.TextureLoader().loadAsync(ASSET(x === 'w' ? 'skin_w.webp' : 'skin.webp'))]).then(([g, t]) => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return { scene: g.scene, extras: (g.parser.json as any).extras, skin: t }; });
 
 export class Figure {
   root = new THREE.Group();           // Bezug: Mitte zwischen den Bindungen, blickt nach -z (Sprungrichtung)
@@ -51,8 +52,8 @@ export class Figure {
   private helmetM = new THREE.MeshPhysicalMaterial({ roughness: .28, clearcoat: 1, clearcoatRoughness: .08, side: THREE.DoubleSide }); private bibC = document.createElement('canvas'); private headParts: THREE.Object3D[] = []; private skiMat!: THREE.MeshPhysicalMaterial; private skiC = document.createElement('canvas');
   private Q = {} as Record<Bone, THREE.Quaternion>; private skiLen = 2.52;
 
-  static async create(withSkis = true) {
-    const p = await load(), f = new Figure(); const { clone } = await import('three/addons/utils/SkeletonUtils.js');
+  static async create(withSkis = true, sex: 'm' | 'w' = 'm') {
+    const p = await load(sex), f = new Figure(); if (sex === 'w') f.model.scale.setScalar(.955); const { clone } = await import('three/addons/utils/SkeletonUtils.js');
     f.body = clone(p.scene); f.model.add(f.body); f.model.rotation.y = Math.PI; f.tilt.add(f.model); f.root.add(f.tilt);
     for (const b of BONES) { const o = f.body.getObjectByName(b) as THREE.Bone; f.bones[b] = o; f.J[b] = V(...(p.extras.joints[b] as [number, number, number])); f.Q[b] = new THREE.Quaternion(); }
     for (const s of ['L', 'R'] as const) { f.toe[s].set(...(p.extras.tip[s] as [number, number, number])); f.toe[s].y = 0; f.toe[s].z += .045; }
@@ -108,7 +109,7 @@ export class Figure {
   }
   dress(a: Athlete, bib: number) {
     this.uni.suit.value.set(a.suitColor); this.uni.acc.value.set(a.helmetColor); this.helmetM.color.set(a.helmetColor);
-    const c = this.bibC.getContext('2d')!; c.fillStyle = '#f4f5f7'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#0d4fa0'; c.fillRect(0, 0, 256, 46); c.fillRect(0, 226, 256, 30); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = 'bold 34px "Barlow Condensed", Arial Narrow, sans-serif'; c.fillText('OBERSTDORF', 128, 36); c.fillStyle = '#14181d'; c.font = 'bold 170px "Barlow Condensed", Arial Narrow, sans-serif'; c.fillText(String(bib), 128, 200); this.uni.bib.value!.needsUpdate = true;
+    const c = this.bibC.getContext('2d')!; c.fillStyle = '#f4f5f7'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#0d4fa0'; c.fillRect(0, 0, 256, 46); c.fillRect(0, 226, 256, 30); c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = 'bold 34px "Barlow Condensed", Arial Narrow, sans-serif'; { const t = H.banner[0]; if (t.length > 10) c.font = 'bold 26px "Barlow Condensed", Arial Narrow, sans-serif'; c.fillText(t, 128, 36, 246); } c.fillStyle = '#14181d'; c.font = 'bold 170px "Barlow Condensed", Arial Narrow, sans-serif'; c.fillText(String(bib), 128, 200); this.uni.bib.value!.needsUpdate = true;
     const sk = SKIS.find(s => s.id === a.gear.skis) ?? SKIS[0]; this.skiLen = { flug: 2.52, lang: 2.6, kurz: 2.38, renn: 2.48 }[sk.id] ?? 2.52;
     if (this.skiMat) { const k = this.skiC.getContext('2d')!; k.fillStyle = a.skiColor; k.fillRect(0, 0, 64, 1024); k.fillStyle = '#101318'; k.fillRect(0, 380, 64, 300); k.fillStyle = 'rgba(255,255,255,.92)'; k.fillRect(0, 366, 64, 8); k.fillRect(0, 686, 64, 8); k.save(); k.translate(32, 200); k.rotate(-Math.PI / 2); k.font = 'bold 44px "Barlow Condensed", Arial Narrow, sans-serif'; k.textAlign = 'center'; k.textBaseline = 'middle'; k.fillText(sk.name.toUpperCase(), 0, 2); k.restore(); this.skiMat.map!.needsUpdate = true;
       for (const s of ['L', 'R'] as const) this.skis[s].getObjectByName('ski')!.scale.set(1, 1, this.skiLen); }
