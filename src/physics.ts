@@ -42,7 +42,7 @@ export class Jump {
   private g; private mu; private r; private n = 0;
   private acc = { lean: 0, feet: 0, roll: 0, wob: 0, windS: 0, n: 0, maxH: 0 };
   private lastIn = { lean: 0, roll: 0, feet: 0 };
-  private takeoffV = 0; private landV = 0; private landQ = 0; private outBad = 0; private noise = { l: 0, r: 0, f: 0 };
+  takeoffV = 0; landV = 0; private landQ = 0; private outBad = 0; private noise = { l: 0, r: 0, f: 0 };
   events: string[] = [];
 
   constructor(public a: Athlete, public wind: Wind, public gate: number, public t0 = 0, seed = 1, public assist = 0.5) {
