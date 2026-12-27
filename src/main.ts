@@ -57,7 +57,7 @@ async function boot() {
 
   // ---- Wetter
   async function applyWeather(w: Weather) {
-    weather = w; wind = new Wind(w); shared.wind.value.set(w.cross, w.mean); if (wxKey !== w.id) { wxKey = w.id; await e.setWeather(w); fx.setWeather(w); crowd.light.value.setScalar(w.sky === 'sun' ? 1.25 : .62); } figs.m.setWet(w.rain); figs.w.setWet(w.rain); coach.setWet(w.rain);
+    weather = w; wind = new Wind(w); shared.wind.value.set(w.cross, w.mean); if (wxKey !== w.id) { wxKey = w.id; await e.setWeather(w); fx.setWeather(w); crowd.light.value.setRGB(w.sky === 'sun' ? 1.25 : .62, w.sky === 'sun' ? 2.1 : 1.5, 1); } figs.m.setWet(w.rain); figs.w.setWet(w.rain); coach.setWet(w.rain);
   }
   const jury = (w: Weather) => { const g = sensibleGear(w); ref = { m: juryGate(w, g), w: juryGate(w, g, 'w') }; };
   const newRound = async () => { base = makeWeather(S.weather, S.wind, r); await applyWeather(base); jury(base); gate = ref.m; clock = r() * 500; };
