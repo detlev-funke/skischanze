@@ -1,6 +1,6 @@
 /** Übersetzt den Simulationszustand in Haltung, Kamera und Effekte; zeichnet für die Wiederholung auf. */
 import * as THREE from 'three';
-import { groundY, halfWidth, inrunAt, mapS, mapW, slopeAt } from '../hill';
+import { H, groundY, halfWidth, inrunAt, mapS, mapW, slopeAt } from '../hill';
 import type { Jump } from '../physics';
 import { POSES, Figure, flightPose, mixPose, type Pose } from './figure';
 import type { Fx } from './fx';
@@ -10,6 +10,7 @@ import type { Terrain } from './terrain';
 export interface Frame { t: number; x: number; y: number; z: number; pose: Pose; roll: number; yaw: number; speed: number; phase: Jump['phase']; s: number; h: number; ps: number; fallen: boolean }
 export type CamMode = 'ich' | 'aussen' | 'tv';
 const V = THREE.Vector3, clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x)), lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 export class JumpView {
   frames: Frame[] = []; private cur: Pose = { ...POSES.sit }; private yaw = 0; private frame0 = 11.2; mood: 'cheer' | 'sad' | '' = '';
@@ -17,22 +18,22 @@ export class JumpView {
   begin(j: Jump) { this.frames = []; this.cur = { ...POSES.sit, frame: 38.7 }; this.yaw = 0; this.mood = ''; this.sync(j, 1); }
   private target(j: Jump): Pose {
     const a = -j.ski;
-    if (j.phase === 'gate') return { ...POSES.sit, frame: inrunAt(j.d).a * 57.2958, torso: 62 + Math.sin(j.t * 1.3) * 2, head: 2 + Math.sin(j.t * .6) * 6 };
+    if (j.phase === 'gate') { const look = smooth(-.35, .45, Math.sin(j.t * .55 - .2)); return { ...POSES.sit, frame: inrunAt(j.d).a * 57.2958, torso: 117 + Math.sin(j.t * 1.3) * 1.2, head: 4 + 32 * look, turn: -H.coach * 16 * look }; }
     if (j.phase === 'inrun') { const f = inrunAt(j.d).a * 57.2958; const c = mixPose(POSES.crouchHigh, POSES.crouchLow, j.crouch); c.frame = f; c.torso -= j.bal * 9; c.hipF += j.bal * .06; c.hipU += Math.sin(j.t * 23) * .004 * Math.min(1, j.v / 20); if (j.extend > 0) { const e = flightPose(j.body + f, 0, 0, 0); e.skiPitch = 0; e.heel = 8; e.frame = f; e.footX = .165; const k = j.extend; return mixPose(c, e, k * k * (3 - 2 * k)); } this.frame0 = f; return c; }
-    if (j.phase === 'flight') { const f = this.frame0 * Math.max(0, 1 - j.phaseT * 2.2), p = flightPose(j.body + f, j.ski + f, j.vopen, 0); p.frame = f; if (j.fallen) return { ...POSES.fall, skiPitch: j.ski }; if (!j.landing) return p; const q = { ...POSES.prep, skiPitch: j.ski, torso: Math.min(74, j.body) }; if (j.landing === 2) { q.aOut = .7; q.aBack = -40; q.stagger = 0; } return mixPose(p, q, clamp(j.landT / .7, 0, 1)); }
+    if (j.phase === 'flight') { const f = this.frame0 * Math.max(0, 1 - j.phaseT * 2.2), p = flightPose(j.body + f, j.ski + f, j.vopen, 0); p.frame = f; if (j.fallen) return { ...POSES.fall, skiPitch: j.ski }; if (!j.landing) return p; const q = { ...POSES.prep, skiPitch: j.ski, torso: Math.min(74, j.body) }; if (j.landing === 2) { q.aOut = 40; q.aBack = -34; q.elbow = 16; q.stagger = 0; } return mixPose(p, q, clamp(j.landT / .7, 0, 1)); }
     if (j.fallen || j.lateFall && j.fallT < 2.2) return { ...POSES.fall, frame: a };
-    const land = j.landing === 1 ? mixPose(POSES.parallel, POSES.telemark, j.telemark) : POSES.parallel, up = clamp((j.phaseT - 1.1) / 1.2, 0, 1); let p = mixPose(land, POSES.stand, up); p = mixPose(p, mixPose(POSES.brake, POSES.parallel, Math.abs(j.swing)), Math.min(1, j.brake) * clamp(j.v / 6, 0, 1)); if (j.v < 7 && this.mood) p = mixPose(p, POSES[this.mood], clamp((7 - j.v) / 4, 0, 1));
+    const land = j.landing === 1 ? mixPose(POSES.parallel, POSES.telemark, j.telemark) : POSES.parallel, up = clamp((j.phaseT - 1.1) / 1.2, 0, 1); let p = mixPose(land, POSES.glide, up); p = mixPose(p, mixPose(POSES.brake, POSES.parallel, Math.abs(j.swing)), Math.min(1, j.brake) * clamp(j.v / 6, 0, 1)); if (j.v < 7 && this.mood) p = mixPose(p, POSES[this.mood], clamp((7 - j.v) / 4, 0, 1));
     p.hipU -= j.comp * .16; p.torso -= j.bal * 16 + j.comp * 10; p.frame = a; return p;
   }
   sync(j: Jump, dt: number) {
-    const fast = j.phase === 'flight' ? 16 : j.phase === 'inrun' ? 13 : 11, k = j.phase === 'gate' ? 1 : 1 - Math.exp(-dt * fast); this.cur = mixPose(this.cur, this.target(j), k);
+    const fast = j.phase === 'flight' ? 16 : j.phase === 'inrun' ? (j.extend > 0 ? 13 : lerp(1.5, 13, clamp(j.phaseT / 2.2, 0, 1))) : 8, /* aus dem Sitz gemächlich in die Hocke gleiten */ k = j.phase === 'gate' ? 1 : 1 - Math.exp(-dt * fast); this.cur = mixPose(this.cur, this.target(j), k);
     const slid = j.fallen || j.lateFall && j.fallT < 2.2; const yaw = slid ? Math.sin(j.fallT * 1.9) * 1.7 : -j.swing * 1.15 * Math.min(1, j.brake); this.yaw = lerp(this.yaw, yaw, 1 - Math.exp(-dt * 6));
     const roll = slid && j.phase !== 'flight' ? 62 * Math.sin(Math.min(1.57, j.fallT * 3)) + Math.sin(j.tumble / 57) * 24 * Math.min(1, j.v / 14) : j.roll;
     const f: Frame = { t: j.t, x: j.x, y: j.y, z: -j.s, pose: this.cur, roll, yaw: this.yaw, speed: j.speedKmh, phase: j.phase, s: j.s, h: j.height, ps: j.phaseT, fallen: !!slid };
     if (j.phase !== 'gate' && j.phase !== 'done') this.frames.push(f); this.show(f, dt, j.brake); return f;
   }
   show(f: Frame, dt: number, brake = 0) {
-    this.fig.root.position.set(f.x, f.y + (f.phase === 'inrun' || f.phase === 'gate' ? -.02 : .01), f.z); this.fig.root.rotation.y = f.yaw; this.fig.apply(f.pose, f.roll);
+    this.fig.root.position.set(f.x, f.y + (f.phase === 'inrun' || f.phase === 'gate' ? -.02 : f.phase === 'flight' ? .01 : .065), f.z); this.fig.root.rotation.y = f.yaw; this.fig.apply(f.pose, f.roll);
     const v = f.speed / 3.6; if (f.phase === 'outrun' && dt > 0) { const n = f.fallen ? 9 : f.ps < .12 ? 14 : brake > 1.02 ? 16 : brake > .1 ? 7 : v > 14 ? 1 : 0; if (v > 2 && n) this.fx.emit(new V(f.x, f.y + .05, f.z + .5), new V(0, f.fallen ? 1.6 : .7, -v * .35), n, f.fallen || f.ps < .12 ? 1.5 : .8); }
   }
   frameAt(t: number) { const a = this.frames; if (!a.length) return null; let lo = 0, hi = a.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (a[m].t <= t) lo = m; else hi = m; } const p = a[lo], q = a[hi], k = clamp((t - p.t) / Math.max(1e-4, q.t - p.t), 0, 1); return { ...q, x: lerp(p.x, q.x, k), y: lerp(p.y, q.y, k), z: lerp(p.z, q.z, k), roll: lerp(p.roll, q.roll, k), yaw: lerp(p.yaw, q.yaw, k), pose: mixPose(p.pose, q.pose, k), s: lerp(p.s, q.s, k) } as Frame; }

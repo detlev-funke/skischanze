@@ -19,7 +19,7 @@ class MH:
             a, n, sc = s.tm['targets'][k]
             if n == 0: continue
             i = np.cumsum(s.T['idx'][a:a+n].astype(np.int64))
-            d = np.stack([(s.T[c+'lo'][a:a+n].astype(np.uint16) | (s.T[c+'hi'][a:a+n].astype(np.uint16) << 8)).astype(np.int16) for c in 'xyz'], 1)*sc
+            d = np.stack([np.cumsum(s.T[c+'lo'][a:a+n].astype(np.uint16) | (s.T[c+'hi'][a:a+n].astype(np.uint16) << 8), dtype=np.uint16).astype(np.int16) for c in 'xyz'], 1)*sc  # fortlaufende Differenzen, 16 Bit mit Überlauf
             P[i] += d*w
         return P
     def joint(s, P, name, end='head'): return P[s.meta['joints'][f'{name}____{end}']].mean(0)
@@ -30,7 +30,7 @@ class MH:
         W = np.einsum('ij,ijk->ik', w, s.W[r]).astype(np.float32)
         fs = A['faceSizes']; assert (fs == 4).all() or True
         F, FT, k = [], [], 0
-        for n in fs:
+        for n in map(int, fs):
             F.append(list(A['faceVerts'][k:k+n])+([A['faceVerts'][k+n-1]] if n == 3 else [])); FT.append(list(A['faceUVs'][k:k+n])+([A['faceUVs'][k+n-1]] if n == 3 else [])); k += n
         return dict(P=V, W=W, F=np.array(F, int), FT=np.array(FT, int), UV=A['uvs'].reshape(-1, 2), delete=A['deleteVerts'], mat=m.get('material'))
 def normals(P, F):

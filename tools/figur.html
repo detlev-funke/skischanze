@@ -1,0 +1,19 @@
+<!DOCTYPE html><base href="/"><style>body{margin:0;overflow:hidden;background:#000}canvas{width:100vw;height:100vh;display:block}</style><canvas id="c"></canvas>
+<script type="module">
+// Prüfstand für Springer und Publikum: window.shot({...}) stellt Figur, Haltung, Wetter und Kamera ein (nur Entwicklung, siehe tools/figur.mjs).
+import * as THREE from 'three';
+import { Engine, shared } from '/src/render/engine.ts';
+import { Figure, POSES, flightPose, mixPose } from '/src/render/figure.ts';
+const e = new Engine(document.getElementById('c'), 'high'), W = { sun: { sky: 'sun', rain: 0, snow: 0, fog: 0 }, rain: { sky: 'storm', rain: 1, snow: 0, fog: .3 }, cloud: { sky: 'cloud', rain: 0, snow: 0, fog: .1 } };
+const g = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xe8edf4, roughness: .9 })); g.receiveShadow = true; e.scene.add(g);
+const figs = { m: await Figure.create(true, 'm'), w: await Figure.create(true, 'w') }; for (const k in figs) e.scene.add(figs[k].root); let wx = '';
+const P = { ...POSES, flug: flightPose(24, 18, 14, 0), flug2: flightPose(34, 26, 13, 0), absprung: { ...flightPose(58, 0, 0, 0), skiPitch: 0, heel: 8 }, hocke: POSES.crouchLow, sitz: { ...POSES.sit, frame: 37 }, blick: { ...POSES.sit, frame: 37, head: 36, turn: 16 } };
+const bar = new THREE.Mesh(new THREE.BoxGeometry(3, .11, .16), new THREE.MeshStandardMaterial({ color: 0x9c6b3f })); e.scene.add(bar);
+const A = { m: { suitColor: '#1f3f7a', helmetColor: '#d9a21b', skiColor: '#c8202c', gear: { skis: 'flug' } }, w: { suitColor: '#8f1d33', helmetColor: '#e8edf2', skiColor: '#1b64b0', gear: { skis: 'flug' } } };
+window.figs = figs; window.P = P; window.e = e; window.mixPose = mixPose; window.V = (k, o) => ({ ...P[k], ...o });
+window.shot = async o => { bar.visible = P[o.pose]?.frame === 37; bar.position.set(0, .69 + (o.air ?? 0), .22); if (wx !== (o.wx ?? 'sun')) { wx = o.wx ?? 'sun'; await e.setWeather(W[wx]); } const sex = o.sex ?? 'm', f = figs[sex]; for (const k in figs) { figs[k].root.visible = k === sex; figs[k].setWet(W[wx].rain); }
+  f.dress({ ...A[sex], ...(o.look ?? {}) }, o.bib ?? 27); const y = o.air ?? 0; f.root.position.set(0, y, 0); for (let i = 0; i < (o.settle ?? 1); i++) f.apply({ ...P[o.pose ?? 'stand'], ...(o.mod ?? {}) }, o.roll ?? 0, o.dt ?? 0); f.headVisible(true); f.model.traverse(m => { if (m.isSkinnedMesh) m.visible = !(o.hide ?? []).includes(m.name); });
+  const t = new THREE.Vector3(...(o.at ?? [0, .9, 0])).add(new THREE.Vector3(0, y, 0)), az = (o.az ?? 30) / 57.3, el = (o.el ?? 8) / 57.3, d = o.d ?? 4, c = e.camera; // az 0 = von vorn
+  c.position.set(t.x + Math.sin(az) * Math.cos(el) * d, t.y + Math.sin(el) * d, t.z - Math.cos(az) * Math.cos(el) * d); c.lookAt(t); c.fov = o.fov ?? 34; c.updateProjectionMatrix(); e.focus(f.root.position.clone().add(new THREE.Vector3(0, .8, 0)), 2.2); e.render(.016); e.render(.016); return e.renderer.info.render.triangles; };
+window.ready = 1;
+</script>
