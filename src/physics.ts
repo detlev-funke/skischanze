@@ -210,7 +210,7 @@ export class Jump {
     if (pull > .15) { this.brake = Math.min(1.35, this.brake + DT * 2.6 * pull); this.swing += (clamp(c.roll * 1.5, -1, 1) - this.swing) * DT * 6; } else if (w > FALL_LINE + 6) this.brake += (this.brake < 1.1 ? DT * 1.15 : 0);
     this.v = Math.max(0, this.v); w += this.v * DT; this.d = w;
     const q = slopeAt(w); this.s = q.s; this.y = q.y; this.vs = this.v * Math.cos(q.a); this.vy = -this.v * Math.sin(q.a);
-    this.vx *= 1 - DT * .9; this.x += this.vx * DT; this.x = clamp(this.x, -halfWidth(w) + 1.5, halfWidth(w) - 1.5);
+    this.vx *= 1 - DT * .9; this.x += this.vx * DT; this.x = clamp(this.x, -halfWidth(w) + 3.2, halfWidth(w) - 3.2);
     const push = Math.max(0, (p.a - q.a) * 0 + (w > HS - 10 && w < FALL_LINE - 5 ? .24 : 0));
     this.comp += (push * 1.5 + (this.landing === 1 && this.phaseT < 1.3 ? .35 : .12) - this.comp) * DT * 3;
     this.telemark += ((this.landing === 1 && this.phaseT < 1.6 && !this.fallen ? 1 : 0) - this.telemark) * DT * (this.phaseT < 1.6 ? 9 : 2.2);

@@ -9,9 +9,9 @@ export type Quality = 'low' | 'mid' | 'high';
 /** shadow = Stadion, dyn = Springer, near = mitwanderndes Nahfeld, wide = Umgebung (0 = aus) */
 export interface QualitySpec { dpr: number; shadow: number; dyn: number; near: number; wide: number; trees: number; treeDist: number; crowd: number; msaa: number; ao: number; bloom: number; flakes: number }
 export const QUALITY: Record<Quality, QualitySpec> = {
-  low: { dpr: 1.25, shadow: 2048, dyn: 512, near: 0, wide: 1024, trees: 9000, treeDist: 560, crowd: 2600, msaa: 2, ao: 0, bloom: 4, flakes: 4500 },
-  mid: { dpr: 2, shadow: 2048, dyn: 1024, near: 1536, wide: 1536, trees: 20000, treeDist: 850, crowd: 5600, msaa: 2, ao: 5, bloom: 5, flakes: 9000 },
-  high: { dpr: 2, shadow: 3072, dyn: 1536, near: 2048, wide: 2048, trees: 36000, treeDist: 1200, crowd: 9000, msaa: 4, ao: 9, bloom: 6, flakes: 15000 },
+  low: { dpr: 1.25, shadow: 2048, dyn: 512, near: 0, wide: 1024, trees: 9000, treeDist: 560, crowd: 7500, msaa: 2, ao: 0, bloom: 4, flakes: 4500 },
+  mid: { dpr: 2, shadow: 2048, dyn: 1024, near: 1536, wide: 1536, trees: 20000, treeDist: 850, crowd: 8500, msaa: 2, ao: 5, bloom: 5, flakes: 9000 },
+  high: { dpr: 2, shadow: 3072, dyn: 1536, near: 2048, wide: 2048, trees: 36000, treeDist: 1200, crowd: 10500, msaa: 4, ao: 9, bloom: 6, flakes: 15000 },
 };
 export const ASSET = (n: string) => new URL('assets/' + n, document.baseURI).href;
 { // Luftperspektive: klare Luft streut Blau stärker, Nebel alle Farben gleich; zur Sonne hin wird der Dunst heller und wärmer
@@ -48,6 +48,8 @@ export class Engine {
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
   /** Anteil der Displayauflösung, in dem die Szene gerechnet wird; die Ausgabe bleibt immer in voller Auflösung. */
+  /** Reichweite der 3D-Bäume, sinkt auf zu langsamen Geräten. */
+  treeDetail = 1;
   get scale() { return this.post.scale; } set scale(v: number) { this.post.scale = v; }
   get ao() { return this.post.aoOn; } set ao(v: boolean) { this.post.aoOn = v; }
   async setWeather(w: Weather) {

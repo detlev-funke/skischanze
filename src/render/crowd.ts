@@ -22,7 +22,7 @@ const ACT = `uniform float time, mood; vec3 act( float ph ){ float ex = h1( ph )
 const COLOURS = `uniform vec3 cJ[ 16 ], cH[ 8 ]; vec3 pick( float h ){ return cJ[ int( min( 15., pow( h, 1.2 ) * 16. ) ) ]; }`;
 /** Licht für Menge und Einzelfiguren gleich: Sonne, blauer Himmel, heller Schnee von unten. */
 const LIGHT = `uniform vec3 light, sunDir; vec3 lit( vec3 c, vec3 N, float occ ){ float k = smoothstep( .7, 1.2, light.r ), up = N.y * .5 + .5; vec3 amb = mix( mix( vec3( .50, .53, .58 ), vec3( .62, .66, .72 ), up ), mix( vec3( .40, .44, .52 ), vec3( .34, .46, .68 ), up ), k );
-  return c * light.g * ( amb * occ + mix( vec3( .17 ), vec3( 1.95, 1.80, 1.58 ), k ) * max( 0., dot( N, sunDir ) ) * mix( 1., occ, .55 ) ); }`;
+  return c * ( amb * light.g * occ + min( light.g, 1.15 ) * mix( vec3( .17 ), vec3( 1.95, 1.80, 1.58 ), k ) * max( 0., dot( N, sunDir ) ) * mix( 1., occ, .55 ) ); }`;
 
 async function loadPeople(e: Engine): Promise<People> {
   const [g, face] = await Promise.all([new GLTFLoader().loadAsync(ASSET('crowd.glb')), e.load('crowd.webp', { srgb: true })]);
@@ -97,7 +97,7 @@ export async function buildCrowd(e: Engine, T: Terrain) {
     fragmentShader: `uniform sampler2D tC, tN; varying vec2 vT; varying vec3 vR, vC, vJ, vH; varying float vO, vM; ${LIGHT}
       #include <common>
       #include <fog_pars_fragment>
-      void main(){ vec4 c = texture2D( tC, vT ); float a = clamp( ( c.a - .5 ) / max( fwidth( c.a ), .02 ) + .5, 0., 1. ); if ( a < .02 ) discard; vec4 q = texture2D( tN, vT ) / max( c.a, .05 ); vec3 alb = c.rgb / max( c.a, .05 ); alb *= alb; alb *= mix( mix( vec3( 1. ), vJ, q.z ), vH, clamp( q.w, 0., 1. ) );
+      void main(){ vec4 c = texture2D( tC, vT ); float a = clamp( ( c.a - .3 ) / max( fwidth( c.a ), .02 ) + .5, 0., 1. ); if ( a < .02 ) discard; vec4 q = texture2D( tN, vT ) / max( c.a, .05 ); vec3 alb = c.rgb / max( c.a, .05 ); alb *= alb; alb *= mix( mix( vec3( 1. ), vJ, q.z ), vH, clamp( q.w, 0., 1. ) );
         vec2 n = q.xy * 2. - 1.; vec3 N = normalize( vR * n.x * vM + vec3( 0., 1., 0. ) * n.y + vC * sqrt( max( .05, 1. - dot( n, n ) ) ) ); gl_FragColor = vec4( lit( alb, N, vO ), a );
         ${END} }` })); far.frustumCulled = true; e.world.add(far);
 
