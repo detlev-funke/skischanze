@@ -189,7 +189,7 @@ async function boot() {
 
   /** Ruhiges Panorama hinter dem Menü: Blick vom Auslauf auf die Schanze, die Schanze steht rechts vom Menü. */
   function menuCam() {
-    const c = e.camera, a = Math.sin(time * .05), W = innerWidth, H = innerHeight; c.position.set(58 + a * 16, groundY(mapS(330)) + 20 + a * 5, -mapS(352)); c.up.set(0, 1, 0); c.lookAt(0, groundY(mapS(190)) + 26, -mapS(120)); c.fov = 46; c.updateProjectionMatrix(); const side = W > 700 ? Math.min(210, W * .22) : 0; if (side) c.setViewOffset(W, H, -side, 0, W, H); fig.headVisible(true);
+    const c = e.camera, a = Math.sin(time * .05), W = innerWidth, H = innerHeight; c.position.set(45 + a * 6, groundY(mapS(330)) + 25 + a * 5, -mapS(345)); c.up.set(0, 1, 0); c.lookAt(0, groundY(mapS(190)) + 26, -mapS(120)); c.fov = 46; c.updateProjectionMatrix(); const side = W > 700 ? Math.min(210, W * .22) : 0; if (side) c.setViewOffset(W, H, -side, 0, W, H); fig.headVisible(true);
   }
 
   /** Beim Üben zeigt die Kamera den Springer so, dass man die Bewegung sieht. */
