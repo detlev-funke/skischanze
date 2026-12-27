@@ -169,7 +169,7 @@ async function boot() {
   }
 
   // ---- Hauptschleife
-  let prev = performance.now(), slow = 0, time = 0; const inset = new THREE.PerspectiveCamera(30, 1.5, .1, 9000), tmp = new THREE.Vector3(); let dropT = 0;
+  let prev = performance.now(), slow = 0, time = 0; const inset = new THREE.PerspectiveCamera(30, 1.5, .1, 9000), tmp = new THREE.Vector3();
   function tick(now: number) {
     const raw = (now - prev) / 1000; prev = now; const dt = Math.min(.05, raw); requestAnimationFrame(tick); if (paused || swapping || document.hidden) return; time += dt;
     // Auflösung an die Leistung anpassen
@@ -194,7 +194,6 @@ async function boot() {
     coach.apply({ ...POSES.coach, torso: 88 + Math.sin(time * 1.4) * 1.5 }); coach.raiseRight(wave); venue.waveFlag(wave, coach.hand(tmp));
     mood += (moodT - mood) * (1 - Math.exp(-dt * 2)); crowd.mood.value = mood; fx.update(dt); e.cloudDim = 1; e.speed = cam === 'ich' && mode === 'play' && stage === 'run' && last ? Math.max(0, Math.min(1, last.speed / 90 - .3)) : mode === 'drone' ? Math.min(.6, drone.speedKmh / 260) : 0; hud(dt, j);
     const cy = e.camera.position, near = Math.max(.12, Math.min(1, 1.25 - Math.hypot(cy.x, cy.y - groundY(mapS(250)), cy.z + mapS(250)) / 330)); snd.update(mode === 'drone' ? drone.speedKmh / 5 : (last?.speed ?? 0) / 3.6 * (demo ? .3 : 1), last && (last.phase === 'inrun' || last.phase === 'outrun') && !demo ? 1 : 0, mood, near * (mode === 'menu' ? .4 : 1), weather.gust, weather.rain);
-    if (cam === 'ich' && mode === 'play' && weather.rain + weather.snow > .5 && stage !== 'result' && (dropT -= dt) < 0) { dropT = .22 + Math.random() * .4; const d = document.createElement('i'), s = 4 + Math.random() * 16; d.style.cssText = `left:${Math.random() * 100}%;top:${Math.random() * 100}%;width:${s}px;height:${s * 1.15}px;--d:${1 + Math.random() * 1.6}s`; d.onanimationend = () => d.remove(); $('lens').append(d); }
     e.render(dt);
     // Trainerbild, solange der Springer auf dem Balken sitzt
     const coachOn = mode === 'play' && stage === 'bar'; show('coachTag', coachOn); if (coachOn) { const W = innerWidth, H = innerHeight, port = W < 641, w = Math.round(port ? 132 : Math.min(Math.max(W * .17, 142), 280)), h = Math.round(w / 1.5), x = 12, y = port ? 260 : 122; inset.position.copy(venue.coachPos).add(tmp.set(1.6, 1.9, 5.2)); inset.lookAt(venue.coachPos.x - .1, venue.coachPos.y + 1.35, venue.coachPos.z); inset.updateMatrixWorld(); e.inset(inset, x, H - y - h, w, h); const t = $('coachTag'); t.style.left = x + 'px'; t.style.top = y + 'px'; }

@@ -33,37 +33,52 @@ export class JumpView {
   }
   show(f: Frame, dt: number, brake = 0) {
     this.fig.root.position.set(f.x, f.y + (f.phase === 'inrun' || f.phase === 'gate' ? -.02 : .01), f.z); this.fig.root.rotation.y = f.yaw; this.fig.apply(f.pose, f.roll);
-    const v = f.speed / 3.6; if (f.phase === 'outrun' && dt > 0) { const n = f.fallen ? 9 : f.ps < .12 ? 14 : brake > 1.02 ? 16 : brake > .1 ? 7 : v > 14 ? 1 : 0; if (v > 2 && n) this.fx.emit(new V(f.x, f.y + .05, f.z + .5), new V(0, f.fallen ? 1.6 : .7, -v * .35), n, f.fallen || f.ps < .12 ? 1.5 : .8); }
+    const v = f.speed / 3.6; if (dt <= 0) return;
+    if (f.phase === 'inrun' && v > 8) { if (Math.random() < v / 60) this.fx.emit(new V(f.x + (Math.random() < .5 ? -.17 : .17), f.y + .04, f.z + 1.1), new V(0, .5, -v * .45), 1, .35, .16, .12, .6); return; }
+    if (f.phase !== 'outrun' || v < 2) return; const back = new V(f.x, f.y + .05, f.z + .6), a = f.pose.frame / 57.3, along = (k: number, up: number) => new V(0, -Math.sin(-a) * v * k + up, -Math.cos(a) * v * k);
+    if (f.ps < .14) { this.fx.emit(back, along(.62, 1.5), 9, 1.7, .7, .55, 1.4); this.fx.emit(back, along(.75, 2.6), 14, 1.8, .018, .9, .8); } // Aufsprung
+    else if (f.fallen) { this.fx.emit(back, along(.45, 1.5), 4, 1.8, .6, .5, 1.3); this.fx.emit(back, along(.6, 2.5), 6, 2, .02, .9, .8); }
+    else if (brake > 1.02) { const sd = Math.sign(f.yaw || 1); this.fx.emit(back, along(.55, 1.4).add(new V(sd * 2.5, 0, 0)), 5, 1.4, .5, .5, 1.2); this.fx.emit(back, along(.8, 2.2).add(new V(sd * 3, 0, 0)), 9, 1.4, .016, .9, .7); }
+    else if (brake > .1) this.fx.emit(back, along(.5, .7), 2, 1, .4, .26, 1); else if (v > 12 && Math.random() < .7) this.fx.emit(back, along(.5, .35), 1, .8, .32, .16, .9);
   }
   frameAt(t: number) { const a = this.frames; if (!a.length) return null; let lo = 0, hi = a.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (a[m].t <= t) lo = m; else hi = m; } const p = a[lo], q = a[hi], k = clamp((t - p.t) / Math.max(1e-4, q.t - p.t), 0, 1); return { ...q, x: lerp(p.x, q.x, k), y: lerp(p.y, q.y, k), z: lerp(p.z, q.z, k), roll: lerp(p.roll, q.roll, k), yaw: lerp(p.yaw, q.yaw, k), pose: mixPose(p.pose, q.pose, k), s: lerp(p.s, q.s, k) } as Frame; }
 }
 
 export class Cameras {
   setTerrain(T: Terrain) { this.T = T; this.cut = true; }
-  private pos = new V(); private look = new V(); private fov = 55; private cut = true; private last = ''; shake = 0; private pitch = 0;
+  private off = new V(); private look = new V(); private lv = new V(); private lp = new V(1e9, 0, 0); private pv = new V(); private fov = 55; private cut = true; private last = ''; shake = 0; private pitch = 0;
   constructor(private e: Engine, private T: Terrain) { }
   reset() { this.cut = true; }
-  private put(p: THREE.Vector3, l: THREE.Vector3, fov: number, k: number, dt: number, key: string) {
-    if (key !== this.last) { this.cut = true; this.last = key; } const a = this.cut ? 1 : 1 - Math.exp(-dt * k); this.cut = false; this.pos.lerp(p, a); this.look.lerp(l, this.last.startsWith('tv') ? 1 : a); this.fov = lerp(this.fov, fov, a);
-    const c = this.e.camera; c.position.copy(this.pos); const g = this.T.height(c.position.x, -c.position.z) + .7; if (c.position.y < g) c.position.y = g; c.up.set(0, 1, 0); c.lookAt(this.look); this.setFov(this.fov);
+  private aim(p: THREE.Vector3, l: THREE.Vector3, near: number) { const c = this.e.camera; c.position.copy(p); const g = this.T.height(p.x, -p.z) + 1; if (p.y < g) c.position.y = g; c.up.set(0, 1, 0); c.lookAt(l); this.setFov(this.fov, near); }
+  private setFov(f: number, near: number) { const c = this.e.camera, asp = c.aspect, v = asp < 1 ? Math.min(100, f * (1.35 - .35 * asp)) : f; if (Math.abs(c.fov - v) > .004 || c.near !== near) { c.fov = v; c.near = near; c.updateProjectionMatrix(); } }
+  /** Fernsehkamera auf festem Stand: langes Objektiv, der Kameramann führt mit etwas Trägheit nach und atmet. size = Bildhöhe in m am Springer. */
+  private tele(key: string, at: THREE.Vector3, P: THREE.Vector3, size: number, dt: number, time: number, up = .8, lead = .06) {
+    const want = P.clone().addScaledVector(this.pv, lead); want.y += up; const d = at.distanceTo(want), fov = clamp(2 * Math.atan(size / 2 / d) * 57.3, 4.5, 60);
+    if (this.cut || this.last !== key) { this.look.copy(want); this.lv.copy(this.pv); this.fov = fov; this.cut = false; this.last = key; }
+    this.lv.lerp(this.pv, 1 - Math.exp(-dt * 7)); this.look.addScaledVector(this.lv, dt).lerp(want, 1 - Math.exp(-dt * 4.5)); this.fov = lerp(this.fov, fov, 1 - Math.exp(-dt * 3.5));
+    const b = d * Math.tan(this.fov * Math.PI / 360) * .012, l = this.look.clone(); l.x += b * (Math.sin(time * 1.9) + .6 * Math.sin(time * 4.3 + 1)); l.y += b * (Math.sin(time * 1.6 + 2) + .5 * Math.sin(time * 5.1)); this.aim(at, l, Math.min(1, d * .04)); this.e.dof = innerHeight / 720 * this.e.renderer.getPixelRatio() * 3.6 * clamp((26 - this.fov) / 14, 0, 1);
   }
-  private setFov(f: number) { const c = this.e.camera, asp = c.aspect, v = asp < 1 ? Math.min(100, f * (1.35 - .35 * asp)) : f; if (Math.abs(c.fov - v) > .01) { c.fov = v; c.updateProjectionMatrix(); } }
   update(mode: CamMode, f: Frame, fig: Figure, dt: number, time: number, wind: number) {
-    fig.headVisible(mode !== 'ich'); const P = new V(f.x, f.y, f.z), sp = f.speed / 108;
+    fig.headVisible(mode !== 'ich'); const P = new V(f.x, f.y, f.z), sp = f.speed / 108; this.e.dof = 0;
+    if (dt > 0) { const v = P.clone().sub(this.lp).divideScalar(dt); if (v.length() > 60) this.pv.set(0, 0, 0); else this.pv.lerp(v, 1 - Math.exp(-dt * 20)); } this.lp.copy(P);
     if (mode === 'ich') {
       const c = this.e.camera, q = new THREE.Quaternion(); fig.eye(c.position, q); const flight = f.phase === 'flight';
-      const want = f.phase === 'gate' ? -36 : f.phase === 'inrun' ? -f.pose.frame - 1 + (1 - f.pose.frame / 38.7) * 2 : flight ? -lerp(14, 33, clamp(f.ps / 3.5, 0, 1)) + (f.pose.torso - 15) * .06 : -f.pose.frame * .9 - 3; if (this.last !== 'ich') { this.pitch = want; this.last = 'ich'; } this.pitch = lerp(this.pitch, want, 1 - Math.exp(-dt * 6));
-      const n = (k: number) => Math.sin(time * 31 * k) * .5 + Math.sin(time * 47 * k + 1) * .5, sh = (f.phase === 'inrun' ? .20 : flight ? .10 + wind * .05 : .3) * sp + this.shake;
-      c.rotation.set((this.pitch + n(1) * sh) * Math.PI / 180, (f.yaw * 40 + n(.8) * sh * .6) * Math.PI / 180, -(f.roll * .75 + n(.6) * sh) * Math.PI / 180, 'YXZ'); if (flight) { const k = clamp(f.ps * 1.5, 0, 1); c.position.y += .03; c.position.z -= .1 * k; } this.setFov(74 + sp * 12); this.cut = true;
+      const want = f.phase === 'gate' ? -34 : f.phase === 'inrun' ? -f.pose.frame - 1 + (1 - f.pose.frame / 38.7) * 2 : flight ? -lerp(14, 33, clamp(f.ps / 3.5, 0, 1)) + (f.pose.torso - 15) * .06 : -f.pose.frame * .9 - 3; if (this.last !== 'ich') { this.pitch = want; this.last = 'ich'; } this.pitch = lerp(this.pitch, want, 1 - Math.exp(-dt * 5));
+      // der Blick gleicht Kopfbewegungen aus: wenig Zittern, etwas langsames Schauen
+      const n = (k: number) => Math.sin(time * 27 * k) * .5 + Math.sin(time * 43 * k + 1) * .5, sh = (f.phase === 'inrun' ? .13 : flight ? .06 + wind * .05 : .2) * sp + this.shake, sl = f.phase === 'gate' ? 1.6 : .35;
+      c.rotation.set((this.pitch + n(1) * sh + Math.sin(time * .7) * sl * .4) * Math.PI / 180, (f.yaw * 40 + n(.8) * sh * .6 + Math.sin(time * .43) * sl) * Math.PI / 180, -(f.roll * .7 + n(.6) * sh * .7) * Math.PI / 180, 'YXZ'); if (flight) { const k = clamp(f.ps * 1.5, 0, 1); c.position.y += .03; c.position.z -= .1 * k; } this.setFov(72 + sp * 12, .08); this.cut = true;
     } else if (mode === 'aussen') {
-      const fl = f.phase === 'flight', out = f.phase === 'outrun' || f.phase === 'done', a = f.pose.frame / 57.3, back = fl ? 5.2 : out ? 6.2 : 4.6, up = fl ? 1.75 : 1.7, sx = fl ? -1.5 : f.phase === 'gate' ? -1.4 : -1.1;
-      const p = new V(P.x + sx, P.y + 1 + up + back * Math.sin(a) * .9, P.z + back * Math.cos(a)); const l = new V(P.x + (fl ? .25 : 0), P.y + .8 - (fl ? 2.1 : Math.sin(a) * 4.5), P.z - (fl ? 3.2 : 4 * Math.cos(a))); this.put(p, l, 56 + sp * 9, f.phase === 'gate' ? 4 : 22, dt, 'aussen');
+      // Abstand und Blickpunkt werden relativ zum Springer geglättet: die Kamera steht ruhig zu ihm und schwimmt nicht hinterher
+      const fl = f.phase === 'flight', out = f.phase === 'outrun' || f.phase === 'done', a = f.pose.frame / 57.3, back = fl ? 5.4 : out ? 6.4 : 4.6, up = fl ? 1.8 : 1.7, sx = fl ? -1.5 : f.phase === 'gate' ? -1.4 : -1.1;
+      const o = new V(sx - f.x * .12, 1 + up + back * Math.sin(a) * .9, back * Math.cos(a)), l = new V(fl ? .25 : 0, .8 - (fl ? 2.1 : Math.sin(a) * 4.5), -(fl ? 3.2 : 4 * Math.cos(a))), fov = 54 + sp * 9;
+      if (this.cut || this.last !== 'aussen') { this.off.copy(o); this.look.copy(l); this.fov = fov; this.cut = false; this.last = 'aussen'; } const k = 1 - Math.exp(-dt * 3.2); this.off.lerp(o, k); this.look.lerp(l, k); this.fov = lerp(this.fov, fov, k);
+      const w = new V(Math.sin(time * .9) * .04, Math.sin(time * 1.3 + 1) * .03 + Math.sin(time * 34) * this.shake * .02, 0); this.aim(P.clone().add(this.off).add(w), P.clone().add(this.look), .2);
     } else {
-      const far = (cam: THREE.Vector3, size: number, k: string, off = .9) => { const L = P.clone(); L.y += off; const d = cam.distanceTo(L); this.put(cam, L, clamp(2 * Math.atan(size / 2 / d) * 57.3, 5, 60), 100, dt, 'tv' + k); };
-      if (f.phase === 'gate') { far(new V(-3.4, P.y - .4, P.z - 5.2), 3.4, 'g', .8); }
-      else if (f.phase === 'inrun' && f.s < -34) far(new V(9.5, inrunAt(38).y + 3.5, 26), 7, 'i'); else if (f.phase === 'inrun' || f.phase === 'flight' && f.s < 22) far(new V(-9.5, 1.6, -10), 5.2, 't', .7);
-      else if (f.phase === 'flight' && f.s < mapS(118)) far(new V(-(halfWidth(mapW(90)) + 9), slopeAt(mapW(90)).y + 11, -mapS(80)), 7.5, 'f1'); else if (f.phase === 'flight' || f.phase === 'outrun' && f.s < mapS(215)) far(new V(halfWidth(mapW(210)) + 13, groundY(mapS(168)) + 9, -mapS(172)), 8, 'f2');
-      else far(new V(-7, groundY(mapS(335)) + 2.2, -mapS(332)), 6.5, 'o', .7);
+      const fly = clamp(f.ps / 3, 0, 1), t = (key: string, at: THREE.Vector3, size: number, up?: number, lead?: number) => this.tele('tv' + key, at, P, size, dt, time, up, lead);
+      if (f.phase === 'gate') t('g', new V(-3.6, P.y - .5, P.z - 6.4), 3.1, .75);
+      else if (f.phase === 'inrun' && f.s < -34) t('i', new V(9.5, inrunAt(38).y + 3.5, 26), 6, .8, .1); else if (f.phase === 'inrun' || f.phase === 'flight' && f.s < 22) t('t', new V(-9.5, 1.6, -10), 5, .8, .05);
+      else if (f.phase === 'flight' && f.s < mapS(118)) t('f1', new V(-(halfWidth(mapW(90)) + 9), slopeAt(mapW(90)).y + 11, -mapS(80)), lerp(8, 6, fly), .7); else if (f.phase === 'flight' || f.phase === 'outrun' && f.s < mapS(215)) t('f2', new V(halfWidth(mapW(210)) + 10.5, groundY(mapS(168)) + 8, -mapS(172)), f.phase === 'flight' ? 7 : 6.2, .7);
+      else t('o', new V(-7, groundY(mapS(335)) + 2.4, -mapS(332)), 5.6, .8, .02);
     }
     this.shake *= Math.exp(-dt * 5);
   }
@@ -78,6 +93,6 @@ export class Drone {
     this.yaw -= a.lx * dt * 1.5 + look.x * .0042; this.pitch = clamp(this.pitch - look.y * .0036, -1.45, .9); look.x = look.y = 0; const m = turbo ? 48 : 21, sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const t = new V((-sy * a.ry + cy * a.rx) * m, a.ly * m * .5, (-cy * a.ry - sy * a.rx) * m); this.v.lerp(t, 1 - Math.exp(-dt * 1.9)); this.p.addScaledVector(this.v, dt); this.p.x = clamp(this.p.x, -1050, 1050); this.p.z = clamp(this.p.z, -1250, 950);
     const g = this.T.height(this.p.x, -this.p.z) + 1.4; if (this.p.y < g) { this.p.y = g; this.v.y = Math.max(0, this.v.y); } this.p.y = Math.min(420, this.p.y);
-    this.bank = lerp(this.bank, -a.rx * .16 - a.lx * .1, 1 - Math.exp(-dt * 4)); this.nod = lerp(this.nod, -a.ry * .07, 1 - Math.exp(-dt * 4)); const c = this.e.camera; c.position.copy(this.p); c.rotation.set(this.pitch + this.nod, this.yaw, this.bank, 'YXZ'); if (Math.abs(c.fov - 68) > .01) { c.fov = 68; c.updateProjectionMatrix(); } this.speedKmh = this.v.length() * 3.6;
+    this.bank = lerp(this.bank, -a.rx * .16 - a.lx * .1, 1 - Math.exp(-dt * 4)); this.nod = lerp(this.nod, -a.ry * .07, 1 - Math.exp(-dt * 4)); const c = this.e.camera; c.position.copy(this.p); c.rotation.set(this.pitch + this.nod, this.yaw, this.bank, 'YXZ'); this.e.dof = 0; if (Math.abs(c.fov - 68) > .01 || c.near !== .25) { c.fov = 68; c.near = .25; c.updateProjectionMatrix(); } this.speedKmh = this.v.length() * 3.6;
   }
 }
