@@ -1,71 +1,47 @@
 import * as THREE from 'three';
+import { K, groundY, mapS } from '../hill';
 import type { Weather } from '../types';
-import { Post } from './post';
+import { Post, type Extra, type Look, type Particles } from './post';
+import { Shadows, patchShadows } from './shadow';
+import { Sky, type SkyDef } from './sky';
 
 export type Quality = 'low' | 'mid' | 'high';
-export interface QualitySpec { dpr: number; shadow: number; dyn: number; trees: number; treeDist: number; crowd: number; msaa: number; ao: number; bloom: number; flakes: number }
+/** shadow = Stadion, dyn = Springer, near = mitwanderndes Nahfeld, wide = Umgebung (0 = aus) */
+export interface QualitySpec { dpr: number; shadow: number; dyn: number; near: number; wide: number; trees: number; treeDist: number; crowd: number; msaa: number; ao: number; bloom: number; flakes: number }
 export const QUALITY: Record<Quality, QualitySpec> = {
-  low: { dpr: 1.25, shadow: 2048, dyn: 512, trees: 9000, treeDist: 560, crowd: 2600, msaa: 2, ao: 0, bloom: 4, flakes: 4500 },
-  mid: { dpr: 2, shadow: 3072, dyn: 1024, trees: 20000, treeDist: 850, crowd: 5600, msaa: 4, ao: 6, bloom: 5, flakes: 9000 },
-  high: { dpr: 2, shadow: 4096, dyn: 2048, trees: 36000, treeDist: 1200, crowd: 9000, msaa: 4, ao: 12, bloom: 6, flakes: 15000 },
+  low: { dpr: 1.25, shadow: 2048, dyn: 512, near: 0, wide: 1024, trees: 9000, treeDist: 560, crowd: 2600, msaa: 2, ao: 0, bloom: 4, flakes: 4500 },
+  mid: { dpr: 2, shadow: 2048, dyn: 1024, near: 1536, wide: 1536, trees: 20000, treeDist: 850, crowd: 5600, msaa: 2, ao: 5, bloom: 5, flakes: 9000 },
+  high: { dpr: 2, shadow: 3072, dyn: 1536, near: 2048, wide: 2048, trees: 36000, treeDist: 1200, crowd: 9000, msaa: 4, ao: 9, bloom: 6, flakes: 15000 },
 };
 export const ASSET = (n: string) => new URL('assets/' + n, document.baseURI).href;
-
-// --- Zweites Schattenlicht: Licht 0 = Sonne mit ruhender Schattenkarte fürs Stadion, Licht 1 = nur scharfer Schatten um den Springer.
-{
+{ // Luftperspektive: klare Luft streut Blau stärker, Nebel alle Farben gleich; zur Sonne hin wird der Dunst heller und wärmer
   const C = THREE.ShaderChunk as Record<string, string>;
-  C.lights_fragment_begin = C.lights_fragment_begin.replace('	DirectionalLight directionalLight;\n', `	DirectionalLight directionalLight;
-	float dynShadow = 1.0;
-	#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
-		if ( receiveShadow ) dynShadow = getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, 1.0, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] );
-	#endif
-`).replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= dynShadow;');
-  // Luftperspektive: Dunst streut Blau stärker
   C.fog_vertex = '#ifdef USE_FOG\n	vFogDepth = length( mvPosition.xyz );\n#endif';
-  C.fog_fragment = '#ifdef USE_FOG\n	{ vec3 ff = 1.0 - exp( - vFogDepth * fogDensity * vec3( 0.74, 1.0, 1.4 ) ); vec3 fc = fogColor;\n	#if ( defined( STANDARD ) || defined( LAMBERT ) ) && NUM_DIR_LIGHTS > 0\n		float fs = max( dot( - normalize( vViewPosition ), directionalLights[ 0 ].direction ), 0.0 ); fc += directionalLights[ 0 ].color * vec3( 1.0, 0.9, 0.76 ) * ( 0.05 * fs * fs + 0.14 * pow( fs, 9.0 ) );\n	#endif\n	gl_FragColor.rgb = mix( gl_FragColor.rgb, fc, ff ); }\n#endif';
+  C.fog_fragment = '#ifdef USE_FOG\n	{ vec3 ff = 1.0 - exp( - vFogDepth * fogDensity * mix( vec3( 0.55, 1.0, 1.75 ), vec3( 0.97, 1.0, 1.05 ), smoothstep( 6.0e-5, 2.0e-4, fogDensity ) ) ); vec3 fc = fogColor;\n	#if ( defined( STANDARD ) || defined( LAMBERT ) ) && NUM_DIR_LIGHTS > 0\n		float fs = max( dot( - normalize( vViewPosition ), directionalLights[ 0 ].direction ), 0.0 ); fc += directionalLights[ 0 ].color * vec3( 1.0, 0.9, 0.76 ) * ( 0.03 * fs * fs + 0.12 * pow( fs, 9.0 ) );\n	#endif\n	gl_FragColor.rgb = mix( gl_FragColor.rgb, fc, ff ); }\n#endif';
 }
-
 export interface Shared { time: { value: number }; sunDir: { value: THREE.Vector3 }; camRight: { value: THREE.Vector3 }; wind: { value: THREE.Vector2 }; wet: { value: number }; fresh: { value: number } }
 export const shared: Shared = { time: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, camRight: { value: new THREE.Vector3(1, 0, 0) }, wind: { value: new THREE.Vector2() }, wet: { value: 0 }, fresh: { value: 0 } };
 
-const SKY = { // u = Lage der Sonne in der Karte, az = gewünschte Richtung relativ zur Sprungrichtung (Grad, rechts +)
-  sun: { file: 'sky_sun.webp', u: 0.595, el: 29, up: 11, az: 62, sun: 6.2, sunCol: 0xffedd2, env: .62, sky: 1.0, fog: 0x8fb0d8, dens: 9e-5, exposure: 1, bloom: .07, warm: 1 },
-  cloud: { file: 'sky_cloud.webp', u: 0.582, el: 34, az: 50, sun: .55, sunCol: 0xf2f0ec, env: 1.35, sky: 1.5, fog: 0xb3bcc6, dens: 2.4e-4, exposure: 1, bloom: .1, warm: .4, up: 0 },
-  storm: { file: 'sky_storm.webp', u: 0.469, el: 40, az: 40, sun: .4, sunCol: 0xe9edf4, env: 1.15, sky: 1.05, fog: 0x8f99a5, dens: 2.8e-4, exposure: 1, bloom: .1, warm: .3, up: 0 },
+type Mood = SkyDef & { look: Look };
+const LOOK: Look = { exposure: 1, bloom: .035, sat: 1.12, contrast: 1.08, wb: [1, 1, 1], glare: 0 };
+const SKY: Record<Weather['sky'], Mood> = { // u = Lage in der Karte, az = Sonne relativ zur Sprungrichtung (Grad, rechts +)
+  sun: { clouds: 'clouds.webp', clear: 1, u: .19, el: 29, az: 62, sun: 6.4, sunCol: 0xfff0dc, mie: .7, gain: 1.35, env: 1, cover: .9, tint: 0xffffff, fog: 0, dens: 3.2e-5, look: { ...LOOK, glare: 1, wb: [.972, 1, 1.012], exposure: .635, contrast: 1.16 } },
+  cloud: { clouds: 'sky_cloud.webp', clear: 0, u: .582, el: 34, az: 50, sun: .55, sunCol: 0xf6f4f0, mie: 1, gain: 1.5, env: 1.3, cover: .3, tint: 0xf2f6ff, fog: 0xb9c2cc, dens: 1.6e-4, look: { ...LOOK, bloom: .06, sat: 1.08, contrast: 1.2, exposure: .7 } },
+  storm: { clouds: 'sky_storm.webp', clear: 0, u: .469, el: 40, az: 40, sun: .4, sunCol: 0xe9edf4, mie: 1, gain: 1.05, env: 1.15, cover: .7, tint: 0xe6eeff, fog: 0x8f9aa8, dens: 2e-4, look: { ...LOOK, bloom: .06, sat: 1.04, contrast: 1.2, exposure: .74 } },
 };
 
 export class Engine {
-  renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(55, 1, .08, 45000);
-  sun = new THREE.DirectionalLight(0xffffff, 4); dyn = new THREE.DirectionalLight(0xffffff, 0);
-  q: QualitySpec; private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>; private pmrem: THREE.PMREMGenerator; private env: THREE.WebGLRenderTarget | null = null; private tex = new Map<string, THREE.Texture>();
-  private sunBase = 4; cloudDim = 1; private look = { bloom: .06, warm: 1 }; private post: Post; private small: Post; /** 0..1, Fahrtunschärfe am Bildrand */ speed = 0;
+  renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(55, 1, .08, 45000); /** Schnee, Regen, Staub: eigene Ebene hinter der Glättung */ fxScene = new THREE.Scene(); particles: Particles = { scene: this.fxScene, depth: { value: null }, px: { value: new THREE.Vector2() }, active: false };
+  sun: THREE.DirectionalLight; q: QualitySpec; private sky: Sky; private shadows: Shadows; private pmrem: THREE.PMREMGenerator; private env: THREE.WebGLRenderTarget | null = null; private tex = new Map<string, THREE.Texture>();
+  private sunBase = 4; cloudDim = 1; look: Look = { ...LOOK }; post: Post; private small: Post; private extra: Extra = { speed: 0, sun: shared.sunDir.value, drops: 0, dof: 0, focus: 20 }; /** 0..1, Fahrtunschärfe am Bildrand */ speed = 0; /** 0..1, Tropfen auf der Linse */ drops = 0; /** Unschärfe des Hintergrunds in Bildpunkten */ dof = 0; private body: THREE.Vector3 | null = null; private eye = new THREE.Vector3();
 
   constructor(public canvas: HTMLCanvasElement, public quality: Quality) {
-    this.q = QUALITY[quality];
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
-    const r = this.renderer; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.toneMapping = THREE.AgXToneMapping;
-    this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { t: { value: null }, off: { value: 0 }, k: { value: 1 }, sunDir: shared.sunDir, disc: { value: 0 }, envMode: { value: 0 }, ground: { value: new THREE.Color() }, fogC: { value: new THREE.Color() }, haze: { value: 0 }, up: { value: 0 } },
-      vertexShader: 'varying vec3 d; void main(){ d = position; vec4 p = projectionMatrix * vec4( mat3( viewMatrix ) * position, 1. ); gl_Position = p.xyww; }',
-      fragmentShader: `varying vec3 d; uniform sampler2D t; uniform float off,k,disc,envMode,haze,up; uniform vec3 sunDir,ground,fogC;
-        void main(){ vec3 n = normalize( d ); float s = dot( n, sunDir ); float el = asin( clamp( n.y, -1., 1. ) ) / 3.14159265 + up * smoothstep( .55, 1., s ) * smoothstep( 0., .2, n.y ); // Sonne der Karte auf den Wintersonnenstand ziehen
-          float u = fract( atan( n.x, -n.z ) / 6.2831853 + off ); float v = ( .5 - max( el, -.02 ) ) / .53125;
-          vec2 uv = vec2( u, 1. - v ); vec3 c = pow( textureGrad( t, uv, vec2( .0006, 0. ), vec2( 0., .001 ) ).rgb, vec3( 2.2 ) ) * 8. * k;
-          c = mix( vec3( dot( c, vec3( .3, .59, .11 ) ) ), c, .82 ) * vec3( .96, 1.05, 1.02 ); c = mix( c, fogC, haze * exp( - max( n.y, 0. ) * mix( 9., 1.2, haze ) ) );
-          c += disc * vec3( 1., .93, .8 ) * ( smoothstep( .99985, .99993, s ) * 60. + pow( max( s, 0. ), 900. ) * 2.2 + pow( max( s, 0. ), 60. ) * .16 );
-          if ( envMode > .5 ) c = mix( ground, min( c, vec3( 9. ) ), smoothstep( -.02, .02, n.y ) );
-          gl_FragColor = vec4( c, 1. );
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    }));
-    this.sky.frustumCulled = false; this.sky.renderOrder = -1000; this.scene.add(this.sky);
-    this.pmrem = new THREE.PMREMGenerator(r);
-    const s = this.sun.shadow; this.sun.castShadow = true; s.autoUpdate = false; s.mapSize.set(this.q.shadow, this.q.shadow);
-    Object.assign(s.camera, { left: -185, right: 185, top: 185, bottom: -185, near: 50, far: 1200 }); s.bias = -.0006; s.normalBias = .25; s.radius = 1.5;
-    const y = this.dyn.shadow; this.dyn.castShadow = true; y.mapSize.set(this.q.dyn, this.q.dyn); Object.assign(y.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 90 }); y.bias = -.0004; y.normalBias = .012; y.radius = 2;
-    this.scene.add(this.sun, this.sun.target, this.dyn, this.dyn.target); this.scene.fog = new THREE.FogExp2(0xffffff, 1e-4);
-    this.post = new Post(r, this.q); this.small = new Post(r, { ...this.q, ao: 0, bloom: 1, msaa: 4 }); this.resize(); addEventListener('resize', () => this.resize());
+    this.q = QUALITY[quality]; patchShadows(quality !== 'low');
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: false });
+    const r = this.renderer; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+    this.sky = new Sky(shared.sunDir, shared.time); this.scene.add(this.sky.mesh); this.pmrem = new THREE.PMREMGenerator(r);
+    this.shadows = new Shadows(this.scene, shared.sunDir.value, this.q); this.sun = this.shadows.sun; this.scene.fog = new THREE.FogExp2(0xffffff, 1e-4);
+    this.post = new Post(r, this.q, this.particles); this.small = new Post(r, { ...this.q, ao: 0, bloom: 1, msaa: 4 }, null); this.post.scale = quality === 'high' ? 1 : .85; this.resize(); addEventListener('resize', () => this.resize());
   }
   resize() {
     const w = innerWidth, h = innerHeight; this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.q.dpr)); this.renderer.setSize(w, h, false);
@@ -75,31 +51,20 @@ export class Engine {
   get scale() { return this.post.scale; } set scale(v: number) { this.post.scale = v; }
   get ao() { return this.post.aoOn; } set ao(v: boolean) { this.post.aoOn = v; }
   async setWeather(w: Weather) {
-    const c = SKY[w.sky]; let t = this.tex.get(c.file);
-    if (!t) { t = await new THREE.TextureLoader().loadAsync(ASSET(c.file)); t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; this.tex.set(c.file, t); }
-    const az = c.az * Math.PI / 180, el = c.el * Math.PI / 180;
-    shared.sunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
-    const f = new THREE.Color(c.fog), u = this.sky.material.uniforms, wetFog = w.fog;
-    u.t.value = t; u.up.value = c.up / 180; this.look = c; u.off.value = c.u - az / (2 * Math.PI); u.k.value = c.sky; u.disc.value = w.sky === 'sun' ? 1 : 0; u.fogC.value.copy(f); u.haze.value = .12 + wetFog * .75;
-    (this.scene.fog as THREE.FogExp2).color.copy(f); (this.scene.fog as THREE.FogExp2).density = c.dens + wetFog * 6.5e-4;
-    this.sunBase = c.sun; this.sun.color.set(c.sunCol); this.renderer.toneMappingExposure = c.exposure;
-    this.sun.position.copy(shared.sunDir.value).multiplyScalar(600).add(new THREE.Vector3(0, -65, -105)); this.sun.target.position.set(0, -65, -105); this.sun.target.updateMatrixWorld();
-    // Umgebungslicht aus Himmel + verschneitem Boden
-    u.envMode.value = 1; u.ground.value.setRGB(.62, .68, .78).multiplyScalar(w.sky === 'sun' ? .85 : .7); const disc = u.disc.value; u.disc.value = 0;
-    const es = new THREE.Scene(); es.add(this.sky); const old = this.renderer.toneMapping; this.renderer.toneMapping = THREE.NoToneMapping;
-    this.env?.dispose(); this.env = this.pmrem.fromScene(es, 0, .1, 10); this.renderer.toneMapping = old; this.scene.add(this.sky); u.envMode.value = 0; u.disc.value = disc;
-    this.scene.environment = this.env.texture; this.scene.environmentIntensity = c.env;
-    shared.wet.value = w.rain; shared.fresh.value = w.snow; this.bakeShadows();
+    const c = SKY[w.sky], clear = w.sky === 'sun'; let t = this.tex.get(c.clouds);
+    if (!t) { t = await new THREE.TextureLoader().loadAsync(ASSET(c.clouds)); t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = clear; t.minFilter = clear ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; this.tex.set(c.clouds, t); }
+    const az = c.az * Math.PI / 180, el = c.el * Math.PI / 180; shared.sunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+    const f = this.sky.set({ ...c, cover: w.id === 'sunwind' ? 1.25 : c.cover }, t, w.fog), F = this.scene.fog as THREE.FogExp2; F.color.copy(f); F.density = c.dens + w.fog * w.fog * 1.7e-3; this.look = c.look; this.sunBase = c.sun; this.sun.color.set(c.sunCol);
+    // Umgebungslicht aus Himmel und verschneitem Boden
+    this.sky.groundLight(clear ? new THREE.Color(.30, .37, .50) : new THREE.Color(.42, .46, .52), clear ? new THREE.Color(.62, .64, .68) : new THREE.Color(.42, .46, .52)); const u = this.sky.mesh.material.uniforms, disc = u.disc.value; u.env.value = 1; u.disc.value = 0;
+    const es = new THREE.Scene(); es.add(this.sky.mesh); this.env?.dispose(); this.env = this.pmrem.fromScene(es, 0, .1, 10); this.scene.add(this.sky.mesh); u.env.value = 0; u.disc.value = disc;
+    this.scene.environment = this.env.texture; this.scene.environmentIntensity = c.env; shared.wet.value = w.rain; shared.fresh.value = w.snow; this.bakeShadows();
   }
-  bakeShadows() { this.sun.shadow.needsUpdate = true; }
-  /** Scharfer Schatten um einen Punkt. */
-  focus(p: THREE.Vector3, r = 4) {
-    const t = r * 2 / this.q.dyn * 4; const q = p.clone(); q.x = Math.round(q.x / t) * t;
-    this.dyn.target.position.copy(q); this.dyn.position.copy(shared.sunDir.value).multiplyScalar(45).add(q); this.dyn.target.updateMatrixWorld();
-    const c = this.dyn.shadow.camera; if (c.right !== r) { c.left = c.bottom = -r; c.right = c.top = r; c.updateProjectionMatrix(); }
-  }
+  bakeShadows() { this.shadows.bake(); }
+  /** Springer: Mittelpunkt für seinen scharfen Schatten und die Glättung der Bewegung. */
+  focus(p: THREE.Vector3, r = 4) { this.body = (this.body ?? new THREE.Vector3()).copy(p); this.shadows.focus(p, r, p.z < 0 ? p.y - .6 - groundY(-p.z) : 0); }
   /** Kleines Zusatzbild (Trainer) über dem fertigen Hauptbild. */
-  inset(cam: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number) { const a = this.renderer.shadowMap.autoUpdate; this.renderer.shadowMap.autoUpdate = false; this.small.render(this.scene, cam, shared.time.value, 0, this.look, { x, y, w, h }); this.renderer.shadowMap.autoUpdate = a; }
+  inset(cam: THREE.PerspectiveCamera, x: number, y: number, w: number, h: number) { const a = this.renderer.shadowMap.autoUpdate; this.renderer.shadowMap.autoUpdate = false; this.small.render(this.scene, cam, shared.time.value, this.look, this.extra, null, { x, y, w, h }); this.renderer.shadowMap.autoUpdate = a; }
   /** Alles, was zur gewählten Schanze gehört; wird beim Wechsel ersetzt. */
   world = new THREE.Group();
   newWorld() {
@@ -112,7 +77,10 @@ export class Engine {
     let p = this.texs.get(file); if (!p) this.texs.set(file, p = new THREE.TextureLoader().loadAsync(ASSET(file)).then(t => { if (o.srgb) t.colorSpace = THREE.SRGBColorSpace; if (o.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = Math.min(o.an ?? 4, this.renderer.capabilities.getMaxAnisotropy()); t.userData.shared = true; return t; })); return p;
   }
   render(dt: number) {
-    shared.time.value += dt; this.sun.intensity = this.sunBase * this.cloudDim; this.camera.updateMatrixWorld(); shared.camRight.value.setFromMatrixColumn(this.camera.matrixWorld, 0);
-    this.post.render(this.scene, this.camera, shared.time.value, this.speed, this.look);
+    const c = this.camera, x = this.extra; shared.time.value += dt; this.sun.intensity = this.sunBase * this.cloudDim; this.sky.mesh.material.uniforms.drift.value = shared.time.value * (.0001 + .00006 * shared.wind.value.length()) % 1; c.updateMatrixWorld(); shared.camRight.value.setFromMatrixColumn(c.matrixWorld, 0);
+    // scharfes Schattenfeld: beim Tele um den Springer, sonst vor der Kamera
+    if (c.fov < 34 && this.body) this.eye.copy(this.body); else c.getWorldDirection(this.eye).multiplyScalar(17).add(c.position);
+    this.shadows.update(this.renderer, this.world, this.eye, new THREE.Vector3(0, groundY(mapS(105)), -mapS(105)), Math.max(130, 185 * K / 200));
+    x.speed = this.speed; x.drops = this.drops; x.dof = this.dof; this.dof = 0; x.focus = this.body ? this.body.distanceTo(c.position) : 20; this.post.render(this.scene, c, shared.time.value, this.look, x, this.body);
   }
 }
