@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FALL_LINE, H, HS, K, PROFILE_END, W_END, banks, distAt, groundY, halfWidth, inrunAt, mapW, slopeAt } from '../hill';
+import { FALL_LINE, H, HS, K, PROFILE_END, W_END, banks, distAt, groundY, halfWidth, inrunAt, inrunAtS, mapW, slopeAt } from '../hill';
 import { ASSET, shared, type Engine } from './engine';
 
 interface HMap { n: number; half: number; cs: number; h: Float32Array; f: Uint8Array }
@@ -30,13 +30,17 @@ export class Terrain {
   height(x: number, s: number): number {
     const nat = this.natural(x, s), ax = Math.abs(x);
     if (s < (this.ground ? -H.inrunLen * .84 - 40 : -34) || s > PROFILE_END + 60) return nat;
-    if (s < 0) { // Turmfuß: unter der Anlaufspur bleiben
-      if (this.ground) { const t = inrunAt(-s / Math.cos(H.gamma * .0148)).y - 1.1, c = lerp(t, nat, smooth(6, 30, ax)); return lerp(c, nat, smooth(-(H.inrunLen * .84), -(H.inrunLen * .84) - 40, s)); }
-      const t = Math.min(-3.6, inrunAt(-s / .97).y - 3.6); return lerp(nat, Math.min(nat, t), 1 - smooth(5, 26, ax)) * 1;
+    const klopfer = H.style === 'kragarm';
+    if (s < 0) { // unter der Anlaufspur bleiben
+      if (klopfer) { const t = Math.min(-3.6, inrunAt(-s / .97).y - 3.6); return lerp(nat, Math.min(nat, t), 1 - smooth(5, 26, ax)); }
+      // Die Aufschüttung des Vorbaus läuft nach hinten weich aus
+      const e0 = Math.max(0, ax - halfWidth(0) - 1.2), f = lerp(groundY(0) - .3 + Math.min(e0, 6) * .12, nat, smooth(14, 48, e0)), back = smooth(0, -Math.min(42, Math.max(12, Math.abs(f - nat) * 1.5)), s), tr = inrunAtS(s).y;
+      if (this.ground) { const lo = -H.inrunLen * .84, c = lerp(tr - 1.25, nat, smooth(6, 30, ax)); return lerp(lerp(Math.min(f, lerp(tr - 1.25, 99, smooth(4, 9, ax))), c, smooth(0, -16, s)), nat, smooth(lo, lo - 40, s)); }
+      const c = lerp(f, nat, back); return lerp(c, Math.min(c, tr - 3.6), 1 - smooth(5, 26, ax));
     }
     const w = distAt(s), hw = halfWidth(w) + 1.2, base = groundY(s), side = x < 0 ? this.banks.left : this.banks.right;
     const inBank = smooth(side.s0 - 14, side.s0, s) * (1 - smooth(side.s1, side.s1 + 14, s));
-    const e = ax - hw; if (e <= 0) return base - .3;
+    const e = ax - hw; if (e <= 0) return klopfer ? base - .3 : lerp(base - .3, nat, smooth(PROFILE_END - 2, PROFILE_END + 60, s));
     const bank = base + lerp(Math.min(e, 6) * .12, smooth(1, 3, e) * (bankHeight(Math.min(e, side.width)) - .15), inBank);
     const wide = lerp(14, side.width, inBank), out = smooth(wide, wide + 34, e), end = smooth(PROFILE_END - 40, PROFILE_END + 60, s);
     return lerp(bank, nat, Math.max(out, end));
