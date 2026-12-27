@@ -3,6 +3,7 @@ import { NATIONS, writeSave, type Save } from './store';
 import type { Tilt, TiltMode } from './tilt';
 import type { Athlete, Gear, Weather } from './types';
 import type { JumpResult } from './physics';
+import type { CoachMode, Review } from './coach';
 import type { Score } from './scoring';
 import { H, HILLS, HS, K } from './hill';
 import { LEVELS, WINDS } from './wind';
@@ -20,7 +21,7 @@ const on = (sel: string, f: (el: HTMLElement, e: Event) => void, ev = 'click') =
 
 export function home(best: number, go: (w: string) => void, install: boolean) {
   ui().innerHTML = `<div class="home"><h1>${H.place}</h1><p>${H.name}, HS ${HS}${best ? `. Deine Bestweite: ${num(best)} m` : ''}</p><nav class="nav">
-    <button class="pri" data-g="comp">Wettkampf <small>gegen Freunde und Computer</small></button><button data-g="hill">Schanze <small>${HILLS.length} zur Auswahl</small></button><button data-g="train">Training <small>einfach springen</small></button><button data-g="drone">Drohnenflug <small>frei fliegen</small></button><button data-g="ath">Team <small>Namen und Stärken</small></button><button data-g="set">Einstellungen</button><button data-g="help">So springst du</button>${install ? '<button data-g="install">Als App installieren</button>' : ''}</nav><span class="foot">Gelände: AWS Terrain Tiles, ESA WorldCover, © OpenStreetMap-Mitwirkende</span></div>`;
+    <button class="pri" data-g="comp">Wettkampf <small>gegen Freunde und Computer</small></button><button data-g="hill">Schanze <small>${HILLS.length} zur Auswahl</small></button><button data-g="train">Training <small>einfach springen</small></button><button data-g="intro">Einführung <small>Steuerung lernen</small></button><button data-g="drone">Drohnenflug <small>frei fliegen</small></button><button data-g="ath">Team <small>Namen und Stärken</small></button><button data-g="set">Einstellungen</button><button data-g="help">Regeln und Hilfe</button>${install ? '<button data-g="install">Als App installieren</button>' : ''}</nav><span class="foot">Gelände: AWS Terrain Tiles, ESA WorldCover, © OpenStreetMap-Mitwirkende</span></div>`;
   on('[data-g]', el => go(el.dataset.g!));
 }
 const optList = (k: string, l: { id: string; name: string; text: string }[], cur: string, two = false) => `<div class="opts ${two ? 'two' : ''}">${l.map(o => `<button class="opt" data-k="${k}" data-v="${o.id}" aria-pressed="${o.id === cur}"><b>${o.name}</b><small>${o.text}</small></button>`).join('')}</div>`;
@@ -81,11 +82,11 @@ export function gear(a: Athlete, w: Weather, info: string, changed: () => void, 
   }; draw();
 }
 
-export function result(a: Athlete, r: JumpResult, s: Score, rank: string, next: string, cb: (k: 'next' | 'replay') => void) {
+export function result(a: Athlete, r: JumpResult, s: Score, rank: string, next: string, rev: Review | null, cb: (k: 'next' | 'replay') => void) {
   const f = (x: number) => (x > 0 ? '+' : '') + num(x);
   ui().innerHTML = `<div class="res"><div class="big"><small>${esc(a.name)}, ${esc(a.nation)}</small><b>${num(s.distance)} m</b><small><strong>${num(s.total)} Punkte</strong>${rank ? ` · ${rank}` : ''}</small></div>
     <div><div class="judges">${s.judges.map(j => `<div class="${j.dropped ? 'x' : ''}" title="Flug −${j.flight}, Landung −${j.landing}, Ausfahrt −${j.outrun}"><small>${j.nation}</small><b>${num(j.total)}</b></div>`).join('')}</div>
-    <div class="sum"><span>Weite <b>${num(s.distPts)}</b></span><span>Stil <b>${num(s.style)}</b></span><span>Wind <b>${f(s.windPts)}</b></span><span>Luke ${r.gate} <b>${f(s.gatePts)}</b></span><span>Absprung <b>${num(r.takeoffKmh)}</b> km/h</span><span>Landung <b>${num(r.landingKmh)}</b> km/h</span></div><p class="notes">${s.notes.map(esc).join('. ')}.</p></div>
+    <div class="sum"><span>Weite <b>${num(s.distPts)}</b></span><span>Stil <b>${num(s.style)}</b></span><span>Wind <b>${f(s.windPts)}</b></span><span>Luke ${r.gate} <b>${f(s.gatePts)}</b></span><span>Absprung <b>${num(r.takeoffKmh)}</b> km/h</span><span>Landung <b>${num(r.landingKmh)}</b> km/h</span></div>${rev ? `<div class="trainer"><h3>Trainer${rev.possible > s.distance + 1.5 ? `: etwa ${num(rev.possible, 0)} m waren drin` : rev.tips.some(t => !t.good) ? '' : ': viel mehr war nicht drin'}</h3><ul>${rev.tips.map(t => `<li class="${t.good ? 'good' : ''}"><b>${t.phase}</b> ${esc(t.text)}${t.m ? ` <em>kostet etwa ${t.m} m</em>` : ''}</li>`).join('') || '<li class="good">Starker Sprung, genau so weiter.</li>'}</ul></div>` : `<p class="notes">${s.notes.map(esc).join('. ')}.</p>`}</div>
     <div class="opts"><button class="btn pri" data-n>${next}</button><button class="btn sm" data-r>Wiederholung</button></div></div>`;
   on('[data-n]', () => cb('next')); on('[data-r]', () => cb('replay'));
 }
@@ -98,10 +99,11 @@ export function settings(s: Save, tilt: Tilt, back: () => void, changed: (q: boo
   const S = s.settings, draw = () => {
     ui().innerHTML = `<div class="sheet"><header><h2>Einstellungen</h2></header><div class="body"><div class="cols">
     <section><h3>Hilfe beim Fliegen</h3>${optList('assist', [{ id: '1', name: 'Viel', text: 'Der Springer balanciert fast allein' }, { id: '0.6', name: 'Mittel', text: 'Du korrigierst mit' }, { id: '0.2', name: 'Wenig', text: 'Alles hängt an dir' }], String(S.assist))}</section>
+    <section><h3>Trainer-Hinweise</h3>${optList('coach', [{ id: 'all', name: 'Beim Sprung und danach', text: 'Kurze Zurufe und Auswertung' }, { id: 'after', name: 'Nur danach', text: 'Auswertung nach der Landung' }, { id: 'off', name: 'Aus', text: 'Ohne Hinweise' }], S.coach)}</section>
     <section><h3>Grafik</h3>${optList('quality', [{ id: 'auto', name: 'Automatisch', text: 'Passend zum Gerät' }, { id: 'low', name: 'Einfach', text: 'Für ältere Handys' }, { id: 'mid', name: 'Mittel', text: 'Für aktuelle Handys' }, { id: 'high', name: 'Hoch', text: 'Für Computer' }], S.quality)}</section>
     <section><h3>Handy neigen</h3>${optList('tilt', [{ id: 'off', name: 'Aus', text: 'Nur die Touchpoints' }, { id: 'roll', name: 'Balance', text: 'Wie ein Lenkrad kippen: links und rechts' }, { id: 'both', name: 'Balance und Vorlage', text: 'Zusätzlich vor und zurück kippen' }], S.tilt)}<p class="tiltmsg" role="status">${tiltMsg}</p></section>
     <section><h3>Ton</h3>${optList('mute', [{ id: 'false', name: 'An', text: 'Publikum, Fahrtwind, Kuhglocken' }, { id: 'true', name: 'Aus', text: 'Stumm' }], String(S.mute))}</section></div></div><footer><p>Neue Grafik lädt das Spiel kurz neu.</p><button class="btn pri" data-b>Fertig</button></footer></div>`;
-    on('.opt', async el => { const k = el.dataset.k!, v = el.dataset.v!, q = k === 'quality' && v !== S.quality; if (k === 'assist') S.assist = +v; else if (k === 'mute') S.mute = v === 'true'; else if (k === 'tilt') { tiltMsg = ''; if (v !== 'off') { const r = await tilt.ask(); if (r !== 'ok') { tiltMsg = r === 'denied' ? 'Der Browser hat den Zugriff auf die Bewegungssensoren abgelehnt. Erlaube ihn und versuche es noch einmal.' : 'Dieses Gerät meldet keine Lage. Die Touchpoints funktionieren wie immer.'; S.tilt = 'off'; writeSave(s); draw(); return; } } S.tilt = v as TiltMode; } else S.quality = v as any; writeSave(s); changed(q); draw(); }); on('[data-b]', back);
+    on('.opt', async el => { const k = el.dataset.k!, v = el.dataset.v!, q = k === 'quality' && v !== S.quality; if (k === 'assist') S.assist = +v; else if (k === 'coach') S.coach = v as CoachMode; else if (k === 'mute') S.mute = v === 'true'; else if (k === 'tilt') { tiltMsg = ''; if (v !== 'off') { const r = await tilt.ask(); if (r !== 'ok') { tiltMsg = r === 'denied' ? 'Der Browser hat den Zugriff auf die Bewegungssensoren abgelehnt. Erlaube ihn und versuche es noch einmal.' : 'Dieses Gerät meldet keine Lage. Die Touchpoints funktionieren wie immer.'; S.tilt = 'off'; writeSave(s); draw(); return; } } S.tilt = v as TiltMode; } else S.quality = v as any; writeSave(s); changed(q); draw(); }); on('[data-b]', back);
   }; draw();
 }
 export function help(back: () => void) {
@@ -109,7 +111,7 @@ export function help(back: () => void) {
   <div><h3>Auf dem Balken</h3><p>Warte, bis die Ampel grün ist und der Trainer die Fahne nach unten winkt. Dann drückst du „Los“.</p></div>
   <div><h3>Anlauf</h3><p>Rechter Punkt: Gleichgewicht halten. Linker Punkt nach unten: tiefer in die Hocke, das macht schneller.</p></div>
   <div><h3>Absprung</h3><p>Der rechte Punkt wird rot und ein weißer Ring zieht sich zusammen. Liegt er genau auf dem Rand, schieb den Daumen schnell nach oben (oder tippe den Punkt neu an).</p></div>
-  <div><h3>Flug</h3><p>Rechter Punkt: vor, zurück, links, rechts lehnen. Linker Punkt: Skispitzen hoch oder tief, V weiter oder schmaler. Halte die Punkte in der Anzeige im grünen Bereich. Unter „Einstellungen“ kannst du die Balance auch über das Neigen des Handys steuern. Beim Tippen auf „Los“ gilt deine Haltung als gerade.</p></div>
+  <div><h3>Flug</h3><p>Rechter Punkt: vor, zurück, links, rechts lehnen. Linker Punkt nach oben: Skispitzen hoch, trägt mehr, zu viel bremst. Nach unten: Spitzen tief, bremst weniger, zu viel kostet Auftrieb. Nach rechts: V auf, trägt mehr. Nach links: V zu, Richtung H-Stil. Halte die Punkte in der Anzeige im grünen Bereich. Unter „Einstellungen“ kannst du die Balance auch über das Neigen des Handys steuern. Beim Tippen auf „Los“ gilt deine Haltung als gerade.</p></div>
   <div><h3>Landung</h3><p>Kurz vor dem Boden werden beide Punkte erst blau, dann grün. Zieh bei Grün den rechten Daumen schnell nach unten für den Telemark und gute Noten. Zieh beide Daumen nach unten, wenn es unsicher wird: Das gibt die beidbeinige Landung. Danach bis zur roten Sturzlinie stehen bleiben.</p></div>
   <div><h3>Bremsen</h3><p>Hinter der roten Sturzlinie ziehst du den rechten Daumen nach unten. Schräg nach links oder rechts wird daraus ein Bremsschwung. Ohne Eingabe bremst der Springer von selbst im Schneepflug.</p></div>
   <div><h3>Wertung</h3><p>${H.fly ? `${K} m geben 120 Punkte, jeder Meter 1,2.` : `${K} m geben 60 Punkte, jeder Meter 1,8.`} Fünf Punktrichter vergeben bis zu 20 Punkte, die beste und die schlechteste Note fallen weg. Rückenwind bringt Punkte, Aufwind kostet.</p></div>

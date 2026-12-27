@@ -7,6 +7,8 @@ Skisprung-Simulator auf sieben echten Schanzen, gebaut mit WebGL (three.js) als 
 ## Was drin ist
 
 - **Schanzen:** Heini-Klopfer-Skiflugschanze und Schattenbergschanze (Oberstdorf), Große Olympiaschanze (Garmisch-Partenkirchen), Bergisel (Innsbruck), Paul-Außerleitner-Schanze (Bischofshofen), Letalnica (Planica) und Vikersundbakken, jeweils im echten Gelände. Weitere Schanzen werden bei der ersten Auswahl geladen und bleiben dann offline verfügbar.
+- **Einführung:** ein geführter Übungssprung mit 15 kurzen Schritten. In Anlauf und Luft bleibt der Springer stehen, bis jede Bewegung ausprobiert ist.
+- **Trainer-Hinweise:** kurze Zurufe im Sprung und danach eine Auswertung mit geschätztem Meterverlust. Dafür rechnet das Spiel denselben Sprung mit einzelnen Verbesserungen nach. In den Einstellungen und in der Pause abschaltbar.
 - **Kameras:** Ich-Perspektive, Außenperspektive, TV-Kameras und ein freier Drohnenflug. Nach jedem Sprung läuft eine Wiederholung mit Zeitlupe.
 - **Wettkampf:** beliebig viele Menschen an einem Gerät, dazu Computergegner, ein oder zwei Durchgänge.
 - **Springerinnen und Springer:** eigene Wettkämpfe für Damen und Herren oder gemischt. Einstellbar sind Name, Nation, Farben, Absprungkraft, Anfahrt, Fluggefühl, Landung, Hocke, Absprungstil, H- oder V-Stil, Zug nach links oder rechts, ruhiger oder wilder Ablauf.
@@ -25,8 +27,9 @@ Skisprung-Simulator auf sieben echten Schanzen, gebaut mit WebGL (three.js) als 
 | Bremsen hinter der Sturzlinie | rechter Touchpoint nach unten, seitlich als Schwung | Pfeil runter, links, rechts |
 | Beidbeinig landen | beide Touchpoints schnell nach unten | X |
 | Körper vor, zurück, links, rechts | rechter Touchpoint | Pfeiltasten |
-| Skispitzen hoch, tief | linker Touchpoint | W, S |
-| V schmaler, weiter | linker Touchpoint | A, D |
+| Hocke höher, tiefer (Anlauf) | linker Touchpoint hoch, runter | W, S |
+| Skispitzen hoch, tief (Flug) | linker Touchpoint hoch, runter | W, S |
+| V schmaler, weiter (Flug) | linker Touchpoint links, rechts | A, D |
 | Kamera, Pause | Tasten im Bild | C, P |
 
 Drohne: links Höhe und Drehen, rechts Fliegen, in der Mitte wischen zum Umschauen (Tastatur: WASD, Pfeiltasten, Umschalt für schnell).

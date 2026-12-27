@@ -1,7 +1,8 @@
+import type { CoachMode } from './coach';
 import type { Athlete, WeatherId, WindMode } from './types';
 import type { Quality } from './render/engine';
 import type { TiltMode } from './tilt';
-export interface Settings { quality: Quality | 'auto'; assist: number; mute: boolean; tilt: TiltMode; cam: 'ich' | 'aussen' | 'tv'; weather: WeatherId; wind: WindMode; rounds: number; hill: string; field: string[] }
+export interface Settings { quality: Quality | 'auto'; assist: number; mute: boolean; tilt: TiltMode; coach: CoachMode; intro: boolean; cam: 'ich' | 'aussen' | 'tv'; weather: WeatherId; wind: WindMode; rounds: number; hill: string; field: string[] }
 export interface Save { athletes: Athlete[]; settings: Settings; bests: Record<string, number>; v: number }
 const KEY = 'skiflug.v1';
 const G = { suit: 'allround', boots: 'mittel', skis: 'flug', wax: 'univ' };
@@ -22,7 +23,7 @@ export const defaults = (): Save => ({ v: 2, bests: {},
     mk('w7', 'w', 'Camille Laurent', 'FRA', true, ['#1c3f94', '#e8eaee', '#d81e28'], [77, 77, 78, 80, 40, 52, 62, 52, 82]), mk('w8', 'w', 'Emily Parker', 'CAN', true, ['#c2202b', '#f4f5f7', '#20262e'], [82, 73, 76, 72, 42, 74, 72, 58, 62]),
     mk('w9', 'w', 'Sara Virtanen', 'FIN', true, ['#dfe6ef', '#1553a8', '#1553a8'], [70, 78, 72, 81, 56, 38, 30, 50, 86]),
   ],
-  settings: { quality: 'auto', assist: .6, mute: false, tilt: 'off', cam: 'aussen', weather: 'sun', wind: 'random', rounds: 2, hill: 'klopfer', field: ['p1', 'm1', 'm2', 'm3', 'm4', 'm5'] },
+  settings: { quality: 'auto', assist: .6, mute: false, tilt: 'off', coach: 'all', intro: false, cam: 'aussen', weather: 'sun', wind: 'random', rounds: 2, hill: 'klopfer', field: ['p1', 'm1', 'm2', 'm3', 'm4', 'm5'] },
 });
 const OLD: Record<string, string> = { c1: 'Matthias Hochegger', c2: 'Eirik Solvang', c3: 'Luka Zupanc', c4: 'Ryo Takahara', c5: 'Piotr Halny', c6: 'Antti Koskimaa' };
 /** Gespeicherten Stand laden; ältere Stände bekommen die neuen Springerinnen und Springer, eigene Einträge bleiben. */
