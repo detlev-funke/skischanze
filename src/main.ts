@@ -9,7 +9,7 @@ import { DT, Jump, LAND_LEAD, PRESS_LEAD, autopilot, juryGate, type JumpResult }
 import { Engine, shared, type Quality } from './render/engine';
 import { Figure, POSES } from './render/figure';
 import { Fx } from './render/fx';
-import { buildForest } from './render/nature';
+import { buildForest, type Forest } from './render/nature';
 import { buildCrowd } from './render/crowd';
 import { Terrain, buildTerrain } from './render/terrain';
 import { buildVenue } from './render/venue';
@@ -32,11 +32,11 @@ async function boot() {
   const e = new Engine($('gl') as unknown as HTMLCanvasElement, pickQuality());
   await Promise.all(['600 20px "Barlow Condensed"', '700 20px "Barlow Condensed"'].map(f => document.fonts.load(f))).catch(() => { });
   // ---- Schanze: alles Ortsgebundene lässt sich austauschen
-  let T!: Terrain, slope!: Awaited<ReturnType<typeof buildTerrain>>, crowd!: Awaited<ReturnType<typeof buildCrowd>>, venue!: Awaited<ReturnType<typeof buildVenue>>, built = '';
+  let T!: Terrain, forest!: Forest, slope!: Awaited<ReturnType<typeof buildTerrain>>, crowd!: Awaited<ReturnType<typeof buildCrowd>>, venue!: Awaited<ReturnType<typeof buildVenue>>, built = '';
   const pause0 = () => new Promise(r => setTimeout(r, 0)); // Ladebalken zeichnen lassen
   async function buildWorld(id: string) {
     useHill(id); e.newWorld(); progress(.15, `${H.place}: Berge werden geladen`); await pause0(); T = await Terrain.load(); slope = await buildTerrain(e, T);
-    progress(.4, 'Wald wird verschneit'); await pause0(); await buildForest(e, T); progress(.6, 'Publikum kommt an'); await pause0(); crowd = await buildCrowd(e, T); progress(.75, 'Schanze wird präpariert'); await pause0(); venue = await buildVenue(e, T); built = H.id; e.bakeShadows();
+    progress(.4, 'Wald wird verschneit'); await pause0(); forest = await buildForest(e, T); progress(.6, 'Publikum kommt an'); await pause0(); crowd = await buildCrowd(e, T); progress(.75, 'Schanze wird präpariert'); await pause0(); venue = await buildVenue(e, T); built = H.id; e.bakeShadows();
   }
   await buildWorld(S.hill).catch(async () => { S.hill = 'klopfer'; await buildWorld(S.hill); }); // ohne Netz fehlt vielleicht eine andere Schanze
   progress(.85, 'Springer zieht sich um'); const figs = { m: await Figure.create(true, 'm'), w: await Figure.create(true, 'w') }, coach = await Figure.create(false, 'm'), fx = new Fx(e); let fig = figs.m; e.scene.add(figs.m.root, figs.w.root, coach.root); figs.w.root.visible = false;
@@ -195,7 +195,7 @@ async function boot() {
     mood += (moodT - mood) * (1 - Math.exp(-dt * 2)); crowd.mood.value = mood; fx.update(dt); e.cloudDim = 1; e.speed = cam === 'ich' && mode === 'play' && stage === 'run' && last ? Math.max(0, Math.min(1, last.speed / 90 - .3)) : mode === 'drone' ? Math.min(.6, drone.speedKmh / 260) : 0; hud(dt, j);
     const cy = e.camera.position, near = Math.max(.12, Math.min(1, 1.25 - Math.hypot(cy.x, cy.y - groundY(mapS(250)), cy.z + mapS(250)) / 330)); snd.update(mode === 'drone' ? drone.speedKmh / 5 : (last?.speed ?? 0) / 3.6 * (demo ? .3 : 1), last && (last.phase === 'inrun' || last.phase === 'outrun') && !demo ? 1 : 0, mood, near * (mode === 'menu' ? .4 : 1), weather.gust, weather.rain);
     if (cam === 'ich' && mode === 'play' && weather.rain + weather.snow > .5 && stage !== 'result' && (dropT -= dt) < 0) { dropT = .22 + Math.random() * .4; const d = document.createElement('i'), s = 4 + Math.random() * 16; d.style.cssText = `left:${Math.random() * 100}%;top:${Math.random() * 100}%;width:${s}px;height:${s * 1.15}px;--d:${1 + Math.random() * 1.6}s`; d.onanimationend = () => d.remove(); $('lens').append(d); }
-    e.render(dt);
+    forest.update(e.camera); e.render(dt);
     // Trainerbild, solange der Springer auf dem Balken sitzt
     const coachOn = mode === 'play' && stage === 'bar'; show('coachTag', coachOn); if (coachOn) { const W = innerWidth, H = innerHeight, port = W < 641, w = Math.round(port ? 132 : Math.min(Math.max(W * .17, 142), 280)), h = Math.round(w / 1.5), x = 12, y = port ? 260 : 122; inset.position.copy(venue.coachPos).add(tmp.set(1.6, 1.9, 5.2)); inset.lookAt(venue.coachPos.x - .1, venue.coachPos.y + 1.35, venue.coachPos.z); inset.updateMatrixWorld(); e.inset(inset, x, H - y - h, w, h); const t = $('coachTag'); t.style.left = x + 'px'; t.style.top = y + 'px'; }
   }
