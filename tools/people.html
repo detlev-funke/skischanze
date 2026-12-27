@@ -1,0 +1,23 @@
+<!DOCTYPE html><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+// Rendert Zuschauer in Posen als Atlas: 12 Personen x 4 Posen, 128x224 je Kachel. Danach auch Einzelansicht fuer Kontrolle.
+import * as THREE from 'three';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+const L=new GLTFLoader(),tl=new THREE.TextureLoader();
+const R=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});R.setPixelRatio(1);document.body.append(R.domElement);R.toneMapping=THREE.NoToneMapping;
+const sc=new THREE.Scene();const h=new THREE.HemisphereLight(0xdfe9ff,0xe8eef8,1.9);sc.add(h);const d=new THREE.DirectionalLight(0xfff1dc,1.7);d.position.set(-3,4,4);sc.add(d);
+const cam=new THREE.PerspectiveCamera(8,128/224,1,60);
+const M={};for(const s of['male','female']){const g=await L.loadAsync('/'+s+'.glb');const t=await tl.loadAsync('/skin_'+s+'.jpg');t.flipY=false;t.colorSpace=THREE.SRGBColorSpace;M[s]={g:g.scene,t};sc.add(g.scene);g.scene.visible=false;g.scene.traverse(o=>{if(o.isMesh)o.frustumCulled=false;if(o.isBone)o.userData.q=o.quaternion.clone()})}
+const J=['#b3202a','#1d3f8f','#e0a21a','#22262e','#2d7a4b','#e9edf2','#c4551c','#5b2d82','#1f8fa8','#8c1d3f','#3a4a5c','#d8c9a8'],H=['#f1f1f1','#c8102e','#22262e','#ffd23a','#1d5fbf','#8a2b2b'],PT=['#23262d','#2c3a55','#3d3a36','#5a5f68','#1b2c26'];
+const q=(o,x,y,z)=>o&&o.quaternion.copy(o.userData.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(x,y,z)));
+const aim=(root,b,c,dir)=>{const o=root.getObjectByName(b),k=root.getObjectByName(c);o.quaternion.copy(o.userData.q);root.updateMatrixWorld(true);const a=new THREE.Vector3().setFromMatrixPosition(k.matrixWorld).sub(new THREE.Vector3().setFromMatrixPosition(o.matrixWorld)).normalize();const w=new THREE.Quaternion().setFromUnitVectors(a,new THREE.Vector3(...dir).normalize());const pq=o.parent.getWorldQuaternion(new THREE.Quaternion());o.quaternion.premultiply(pq.clone().invert().multiply(w).multiply(pq));root.updateMatrixWorld(true)};
+window.draw=(W,HH,cols,rows)=>{R.setSize(W*cols,HH*rows,false);R.setClearColor(0,0);R.autoClear=false;R.clear();R.setScissorTest(true);cam.aspect=W/HH;cam.updateProjectionMatrix();
+ for(let p=0;p<rows*cols/4;p++)for(let s=0;s<4;s++){const sex=p%5<3?'male':'female',m=M[sex];for(const k in M)M[k].g.visible=k===sex;const col={jacket:J[p%12],pants:PT[p%5],hat:H[(p*5+1)%6],glove:'#1c1e22',boot:'#2a2522',skin:'#fff'};
+  m.g.traverse(o=>{if(o.isMesh){const n=o.name.replace('m_','');o.material=new THREE.MeshStandardMaterial({color:col[n],roughness:n==='jacket'?.6:.85,map:n==='skin'?m.t:null})}});
+  m.g.traverse(o=>{if(o.isBone)o.quaternion.copy(o.userData.q)});m.g.rotation.y=((p*37)%50-25)/57;
+  for(const[S,x]of[['L',1],['R',-1]]){aim(m.g,'thigh'+S,'shin'+S,[.06*x,-1,.02]);aim(m.g,'shin'+S,'foot'+S,[.02*x,-1,-.04]);
+   const P=[[[.32*x,-1,.12],[.1*x,-1,.45]],[[.45*x,.8,.2],[.22*x,1,.25]],[[.35*x,-.75,.45],[-.45*x,.35,.9]],[x>0?[.35,1,.1]:[-.4,-1,.1],x>0?[.1,1,.1]:[-.1,-.6,.9]]][s];
+   aim(m.g,'arm'+S,'fore'+S,P[0]);aim(m.g,'fore'+S,'hand'+S,P[1])}
+  q(m.g.getObjectByName('head'),((p*13)%7-3)*.03,((p*29)%9-4)*.08,0);m.g.updateMatrixWorld(true);
+  cam.position.set(0,2.6,17.5);cam.lookAt(0,1.13,0);const i=p*4+s,x=i%cols,y=Math.floor(i/cols);R.setViewport(x*W,(rows-1-y)*HH,W,HH);R.setScissor(x*W,(rows-1-y)*HH,W,HH);R.render(sc,cam)}
+ return R.domElement.toDataURL('image/png')};window.ready=1;
+</script>

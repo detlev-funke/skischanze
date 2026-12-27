@@ -1,0 +1,179 @@
+import '@fontsource/barlow/400.css'; import '@fontsource/barlow/500.css'; import '@fontsource/barlow-condensed/600.css'; import '@fontsource/barlow-condensed/700.css'; import './style.css';
+import * as THREE from 'three';
+import { Sound } from './audio';
+import { sensibleGear } from './gear';
+import { FALL_LINE, K, groundY } from './hill';
+import { Input } from './input';
+import { DT, Jump, LAND_LEAD, PRESS_LEAD, autopilot, juryGate, type JumpResult } from './physics';
+import { Engine, shared, type Quality } from './render/engine';
+import { Figure, POSES } from './render/figure';
+import { Fx } from './render/fx';
+import { buildCrowd, buildForest } from './render/nature';
+import { Terrain, buildTerrain } from './render/terrain';
+import { buildVenue } from './render/venue';
+import { Cameras, Drone, JumpView, type CamMode, type Frame } from './render/view';
+import { METER_VALUE, scoreJump, type Score } from './scoring';
+import { loadSave, writeSave } from './store';
+import type { Athlete, Weather } from './types';
+import * as UI from './ui';
+import { $, num } from './ui';
+import { LEVELS, Wind, corridor, makeWeather, rng, trafficLight, type Light } from './wind';
+
+const save = loadSave(), S = save.settings, touch = matchMedia('(pointer:coarse)').matches;
+function pickQuality(): Quality { if (S.quality !== 'auto') return S.quality; const m = (navigator as any).deviceMemory ?? 4; return touch ? (m >= 4 && (navigator.hardwareConcurrency ?? 4) >= 6 ? 'mid' : 'low') : 'high'; }
+const progress = (k: number, t: string) => { $('loadBar').style.width = k * 100 + '%'; $('loadText').textContent = t; };
+
+async function boot() {
+  const e = new Engine($('gl') as unknown as HTMLCanvasElement, pickQuality());
+  await Promise.all(['600 20px "Barlow Condensed"', '700 20px "Barlow Condensed"'].map(f => document.fonts.load(f))).catch(() => { });
+  progress(.15, 'Berge werden geladen'); const T = await Terrain.load(), slope = await buildTerrain(e, T);
+  progress(.4, 'Wald wird verschneit'); await buildForest(e, T); progress(.6, 'Publikum kommt an'); const crowd = await buildCrowd(e, T); progress(.75, 'Schanze wird präpariert'); const venue = await buildVenue(e, T);
+  progress(.85, 'Springer zieht sich um'); const fig = await Figure.create(), coach = await Figure.create(false), fx = new Fx(e); e.scene.add(fig.root, coach.root);
+  coach.dress({ ...save.athletes[0], suitColor: '#26364f', helmetColor: '#26364f' }, 0); coach.apply(POSES.coach); coach.root.position.copy(venue.coachPos); coach.root.rotation.y = -.35;
+  const snd = new Sound(); snd.on = !S.mute; const input = new Input($('padL'), $('padR')), view = new JumpView(fig, fx), cams = new Cameras(e, T), drone = new Drone(e, T);
+
+  // ---- Zustand
+  type Entry = { a: Athlete; bib: number; pts: number[]; dist: number[] };
+  let mode: 'menu' | 'play' | 'drone' = 'menu', weather: Weather, wind: Wind, base: Weather, refGate = 20, gate = 20, clock = 0, seed = (Date.now() ^ Math.random() * 1e9) | 0, r = rng(seed);
+  let comp: { entries: Entry[]; order: number[]; i: number; round: number; rounds: number; train: boolean } | null = null;
+  let jump: Jump | null = null, ath = save.athletes[0], bib = 1, stage: 'idle' | 'gear' | 'bar' | 'run' | 'result' = 'idle', human = false, mem: { err?: number; land?: number } = {}, ar = rng(1), cam: CamMode = S.cam;
+  let light: Light = 'red', greenT = 0, waveAt = 0, wave = 0, waved = false, cpuGo = 0, budget = 0, lastRes: { r: JumpResult; s: Score } | null = null, replayT = -1, last: Frame | null = null, paused = false, mood = .25, moodT = .25, wxKey = '', endT = 0, demo = false;
+  const sleepy = () => mode !== 'play';
+
+  // ---- Wetter
+  async function applyWeather(w: Weather) {
+    weather = w; wind = new Wind(w); shared.wind.value.set(w.cross, w.mean); if (wxKey !== w.id) { wxKey = w.id; await e.setWeather(w); fx.setWeather(w); crowd.light.value.setScalar(w.sky === 'sun' ? 1.25 : .62); } fig.setWet(w.rain); coach.setWet(w.rain);
+  }
+  const newRound = async () => { base = makeWeather(S.weather, S.wind, r); await applyWeather(base); refGate = gate = juryGate(base, sensibleGear(base)); clock = r() * 500; };
+  /** Zwischen den Sprüngen verändert sich der Wind, die Jury passt die Luke an. */
+  function drift() {
+    if (S.wind === 'calm') return; const flip = S.wind === 'random' && r() < .32; const m = (flip ? -.85 : 1) * weather.mean * (.75 + r() * .5) + (r() - .5) * .3; const w = { ...base, mean: S.wind === 'head' ? Math.max(.2, m) : S.wind === 'tail' ? Math.min(-.2, m) : Math.max(-2.6, Math.min(3, m)), cross: base.cross * (.5 + r()), seed: Math.floor(r() * 1e9) };
+    weather = w; wind = new Wind(w); shared.wind.value.set(w.cross, w.mean); gate = Math.max(refGate - 6, Math.min(refGate + 6, juryGate(w, sensibleGear(w)))); gate = Math.max(1, Math.min(30, gate));
+  }
+
+  // ---- Oberfläche des Sprungs
+  const show = (id: string, v: boolean) => { const el = $(id); if (el.hidden === v) el.hidden = !v; }; let msgT = 0;
+  const msg = (t: string, d = 1.8) => { $('msg').textContent = t; $('msg').classList.add('on'); msgT = d; };
+  const camName: Record<CamMode, string> = { ich: 'Ich', aussen: 'Außen', tv: 'TV' };
+  const setCam = (c: CamMode) => { cam = c; S.cam = c; writeSave(save); $('bCam').textContent = `Kamera: ${camName[c]}`; cams.reset(); }; setCam(S.cam);
+  const cls = (n: string, v: boolean) => document.body.classList.toggle(n, v);
+  const setMode = (m: typeof mode) => { mode = m; if (m !== 'menu') e.camera.clearViewOffset(); document.body.dataset.mode = m; cls('drone', m === 'drone'); $('hud').hidden = m === 'menu'; input.reset(); $('padLT').textContent = m === 'drone' ? 'Höhe, Drehen' : 'Füße'; $('padRT').textContent = m === 'drone' ? 'Fliegen' : 'Körper'; const L = m === 'drone' ? ['hoch', 'runter', 'drehen', 'drehen', 'vor', 'zurück', 'links', 'rechts'] : ['Spitzen hoch', 'tief', 'schmal', 'V auf', 'vor', 'zurück', 'links', 'rechts']; document.querySelectorAll('.ring em').forEach((el, i) => { el.textContent = L[i]; }); show('bTurbo', m === 'drone'); if (m !== 'play') { cls('ich', false); show('bGo', false); show('bJump', false); show('bTele', false); show('bPara', false); show('coachTag', false); show('att', false); } };
+
+  // ---- Ablauf
+  function menu() { comp = null; paused = false; setMode('menu'); UI.home(save.best, nav, !!installEvt); startDemo(); }
+  let installEvt: any = null; addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); installEvt = ev; if (mode === 'menu' && document.querySelector('.home')) UI.home(save.best, nav, true); });
+  function nav(w: string) {
+    snd.unlock(); if (w === 'comp' || w === 'train') UI.setup(save, w === 'train', menu, () => void begin(w === 'train')); else if (w === 'ath') UI.athletes(save, '', menu, () => { }); else if (w === 'set') UI.settings(save, menu, q => { snd.mute(S.mute); if (q) setTimeout(() => location.reload(), 150); });
+    else if (w === 'help') UI.help(menu); else if (w === 'install') { installEvt?.prompt(); installEvt = null; menu(); } else if (w === 'drone') { full(); UI.clearUi(); setMode('drone'); msg('Freier Drohnenflug', 2.4); }
+  }
+  const full = () => { if (!touch) return; const d = document.documentElement; try { void d.requestFullscreen?.().then(() => (screen.orientation as any)?.lock?.('landscape')).catch(() => { }); } catch { /* iPhone kennt kein Vollbild */ } };
+  function startDemo() { demo = true; human = false; const c = save.athletes.filter(a => a.cpu), a = structuredClone((c.length ? c : save.athletes)[Math.floor(r() * (c.length || save.athletes.length))]); a.gear = sensibleGear(weather); gate = refGate; prepare(a, 1 + Math.floor(r() * 50)); stage = 'bar'; }
+  async function begin(train: boolean) {
+    full(); UI.clearUi(); demo = false; seed = (Date.now() ^ Math.random() * 1e9) | 0; r = rng(seed); const f = train ? save.athletes.filter(a => a.id === UI.trainId(save)) : save.athletes.filter(a => S.field.includes(a.id));
+    const mix = f.map(a => ({ a, k: r() })).sort((x, y) => x.k - y.k); comp = { entries: mix.map((m, i) => ({ a: m.a, bib: i + 1, pts: [], dist: [] })), order: mix.map((_, i) => i), i: 0, round: 0, rounds: train ? 1 : S.rounds, train }; await newRound(); setMode('play'); nextJumper();
+  }
+  const total = (x: Entry) => Math.round(x.pts.reduce((a, b) => a + b, 0) * 10) / 10, ranking = () => [...comp!.entries].filter(x => x.pts.length).sort((a, b) => total(b) - total(a));
+  const entry = () => comp!.entries[comp!.order[comp!.i]];
+  function nextJumper() {
+    const E = entry(); if (comp!.i > 0 || comp!.round > 0 || comp!.train && E.pts.length) drift(); human = !E.a.cpu; if (!human) E.a.gear = sensibleGear(weather); lead(); prepare(E.a, E.bib);
+    if (human) { stage = 'gear'; cls('cpu', true); $('hud').hidden = true; UI.gear(E.a, weather, comp!.train ? `Luke ${gate}` : `Startnummer ${E.bib}, ${comp!.round + 1}. Durchgang, Luke ${gate}`, () => { writeSave(save); fig.dress(E.a, E.bib); }, menu, () => { UI.clearUi(); prepare(E.a, E.bib); onBar(); }); } else { UI.clearUi(); onBar(); }
+  }
+  function prepare(a: Athlete, b: number) { ath = a; bib = b; fig.dress(a, b); mem = {}; ar = rng((r() * 1e9) | 0); jump = new Jump(a, wind, gate, clock, (r() * 1e9) | 0, a.cpu || demo ? .5 : S.assist); view.begin(jump); venue.setGate(gate); greenT = 0; waved = false; wave = 0; waveAt = 1.4 + r() * 2; cpuGo = .5 + r() * .8; replayT = -1; lastRes = null; last = null; endT = 0; cams.reset(); moodT = .25; input.reset(); }
+  function onBar() {
+    stage = 'bar'; $('hud').hidden = false; cls('cpu', !human); $('hBib').textContent = String(bib); $('hName').textContent = ath.name; $('hInfo').textContent = `${ath.nation}, Luke ${gate}${comp!.train ? '' : `, ${comp!.round + 1}. Durchgang`}`; for (const i of ['spOff', 'spLand', 'spDist', 'att', 'bTele', 'bPara', 'bJump']) show(i, false); $('spLab').textContent = 'Anlauf'; show('bGo', human); show('bSkip', !human); const l = slope.lead; if (l.y) msg(`Für Platz 1: ${num(l.x)} m`, 2.6);
+  }
+  /** Grüne Linie: Weite, die ungefähr zur Führung reicht. */
+  function lead() { const rk = ranking(); if (!comp || comp.train || !rk.length) { slope.lead.set(0, 0); return; } const own = total(entry()), rest = comp.round && rk[0] === entry() ? 0 : total(rk[0]) - own; const need = K + (rest - 120 - 53) / METER_VALUE; slope.lead.set(Math.round(Math.max(60, Math.min(250, need)) * 2) / 2, need > 60 ? 1 : 0); }
+  function go() { if (stage !== 'bar' || !jump) return; if (light !== 'green') { snd.beep(220, .2); msg('Ampel ist nicht grün', 1.2); return; } jump.start(); stage = 'run'; show('bGo', false); show('bJump', human); snd.beep(990, .15); }
+  function skip() { if (!jump || human || sleepy() || stage === 'result') return; jump.start(); while (jump.phase !== 'done') jump.step(autopilot(jump, .35 + .6 * (ath.flight + ath.clean) / 200, ar, mem)); clock += jump.t; done(true); }
+  function done(fast = false) {
+    if (!jump) return; const res = jump.result!; if (!fast) clock += jump.t; if (demo) { startDemo(); return; } const E = entry(), sc = scoreJump(res, refGate, (r() * 1e9) | 0); E.pts.push(sc.total); E.dist.push(sc.distance); if (comp!.train) E.pts = [sc.total]; if (human && !res.fall && sc.distance > save.best) { save.best = sc.distance; writeSave(save); }
+    lastRes = { r: res, s: sc }; stage = 'result'; for (const i of ['bTele', 'bPara', 'bJump', 'att', 'bSkip']) show(i, false); const place = ranking().indexOf(E) + 1; venue.board([ath.name, `${num(sc.distance)} m`, `${num(sc.total)} Punkte`, comp!.train ? '' : `Platz ${place}`]); $('hud').hidden = true; cls('ich', false);
+    if (fast) view.frames = []; replayT = replayStart(); const lastOne = comp!.i >= comp!.order.length - 1; UI.result(ath, res, sc, comp!.train ? '' : `Platz ${place}`, comp!.train ? 'Nochmal' : lastOne ? 'Zur Wertung' : 'Weiter', k => { if (k === 'replay') { replayT = replayStart(); cams.reset(); } else advance(); });
+    if (comp!.train) { const o = document.querySelector('.res .opts')!, b = document.createElement('button'); b.className = 'btn sm'; b.textContent = 'Menü'; b.onclick = menu; o.append(b); }
+  }
+  const replayStart = () => { const i = view.frames.findIndex(f => f.phase !== 'inrun'); return i < 0 ? view.frames[0]?.t ?? -1 : Math.max(view.frames[0].t, view.frames[i].t - 2.4); };
+  function advance() {
+    const c = comp!; if (c.train) { nextJumper(); return; } if (++c.i < c.order.length) { nextJumper(); return; } const rows = () => ranking().map(x => ({ a: x.a, pts: x.pts, dist: x.dist, total: total(x) }));
+    c.round++; stage = 'idle'; if (c.round < c.rounds) UI.table('Stand nach dem 1. Durchgang', rows(), '2. Durchgang', () => { c.order = ranking().reverse().map(x => c.entries.indexOf(x)); c.i = 0; void newRound().then(nextJumper); UI.clearUi(); }, c.rounds); else { snd.thump(.4, 130); moodT = 1; UI.table(`${rows()[0].a.name.replace(/[<>&"]/g, '')} gewinnt`, rows(), 'Zum Menü', menu, c.rounds); }
+  }
+  function pause() { if (mode === 'menu' || paused || stage === 'gear' || stage === 'result' && mode === 'play') return; paused = true; snd.suspend(true); const resume = () => { paused = false; snd.suspend(false); }; UI.dialog(mode === 'drone' ? 'Drohne pausiert' : 'Pause', [['Weiter', 'pri', resume], ...(mode === 'drone' ? [['Wetter wechseln', '', () => { const i = LEVELS.findIndex(l => l.id === weather.id); resume(); void applyWeather(makeWeather(LEVELS[(i + 1) % (LEVELS.length - 1)].id, 'random', r)).then(() => { refGate = juryGate(weather, sensibleGear(weather)); base = weather; msg(weather.name); }); }] as [string, string, () => void]] : []), [S.mute ? 'Ton an' : 'Ton aus', '', () => { S.mute = !S.mute; snd.mute(S.mute); writeSave(save); resume(); }], ['Zum Menü', '', () => { resume(); menu(); }]]); }
+
+  // ---- Tasten
+  const tap = (id: string, f: () => void) => $(id).addEventListener('pointerdown', ev => { ev.preventDefault(); snd.unlock(); f(); });
+  const nextCam = () => setCam(cam === 'ich' ? 'aussen' : cam === 'aussen' ? 'tv' : 'ich'), land = (k: 1 | 2) => { if (jump?.phase === 'flight') { input.land = k; } };
+  tap('bGo', go); tap('bJump', () => input.jump()); tap('bTele', () => land(1)); tap('bPara', () => land(2)); tap('bCam', nextCam); tap('bPause', pause); tap('bSkip', skip); let turbo = false; tap('bTurbo', () => { turbo = !turbo; $('bTurbo').classList.toggle('on', turbo); });
+  for (const [id, f] of [['bGo', go], ['bCam', nextCam], ['bPause', pause], ['bSkip', skip]] as const) $(id).addEventListener('keydown', ev => { if (ev.key === 'Enter') f(); });
+  input.onKey = k => { if (mode === 'menu') return; if (k === 'KeyP' || k === 'Escape') pause(); if (paused || mode !== 'play') return; if (k === 'KeyC') nextCam(); if (!human) { if (k === 'Space' && stage !== 'result') skip(); return; } if (k === 'Space') { snd.unlock(); if (stage === 'bar') go(); else if (jump?.phase === 'inrun') input.jump(); else land(1); } if (k === 'KeyX') land(2); };
+  { let id = -1, x = 0, y = 0; const c = $('gl'); c.addEventListener('pointerdown', ev => { snd.unlock(); id = ev.pointerId; x = ev.clientX; y = ev.clientY; }); addEventListener('pointermove', ev => { if (ev.pointerId !== id || mode !== 'drone') return; input.look.x += ev.clientX - x; input.look.y += ev.clientY - y; x = ev.clientX; y = ev.clientY; }); addEventListener('pointerup', ev => { if (ev.pointerId === id) id = -1; }); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (mode === 'menu') snd.suspend(true); else pause(); } else if (!paused) snd.suspend(false); });
+  addEventListener('contextmenu', ev => ev.preventDefault());
+
+  // ---- Anzeigen
+  const att = ($('attC') as unknown as HTMLCanvasElement).getContext('2d')!; let shownL = '';
+  function drawAtt(j: Jump) {
+    const c = att, d = j.dev; c.clearRect(0, 0, 260, 200); const cx = 112, cy = 100, R = 92, q = (v: number) => Math.max(-1, Math.min(1, v / 2.6)); c.fillStyle = 'rgba(15,28,40,.62)'; c.beginPath(); c.arc(cx, cy, R, 0, 7); c.fill(); c.fillStyle = 'rgba(18,161,80,.85)'; c.beginPath(); c.ellipse(cx, cy, R / 2.6, R / 2.6, 0, 0, 7); c.fill(); c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 2; c.beginPath(); c.moveTo(cx - R, cy); c.lineTo(cx + R, cy); c.moveTo(cx, cy - R); c.lineTo(cx, cy + R); c.stroke();
+    // Punkt = Körper: oben = zu weit vorn, seitlich = Neigung
+    c.save(); c.translate(cx + q(d.roll) * R * .92, cy - q(d.lean) * R * .92); c.rotate(j.roll * Math.PI / 180); c.fillStyle = '#fff'; c.strokeStyle = '#0f1c28'; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, 13, 0, 7); c.fill(); c.stroke(); c.beginPath(); c.moveTo(-26, 0); c.lineTo(-13, 0); c.moveTo(13, 0); c.lineTo(26, 0); c.strokeStyle = '#fff'; c.lineWidth = 5; c.stroke(); c.restore();
+    c.fillStyle = 'rgba(15,28,40,.62)'; c.fillRect(222, 8, 26, 184); c.fillStyle = 'rgba(18,161,80,.85)'; c.fillRect(222, cy - 35, 26, 70); c.fillStyle = '#ffd400'; c.fillRect(217, cy - q(d.feet) * 86 - 5, 36, 10);
+    const m = Math.max(Math.abs(d.lean), Math.abs(d.feet), Math.abs(d.roll)), a = $('att'); a.classList.toggle('warn', m > 1 && m <= 2); a.classList.toggle('bad', m > 2); const w = Math.abs(d.roll) === m ? (d.roll > 0 ? 'Nach links lehnen' : 'Nach rechts lehnen') : Math.abs(d.lean) === m ? (d.lean > 0 ? 'Weiter zurück' : 'Weiter nach vorn') : d.feet > 0 ? 'Skispitzen tiefer' : 'Skispitzen höher'; const t = m <= 1 ? 'Fluglage passt' : w; if ($('attT').textContent !== t) $('attT').textContent = t;
+  }
+  let hudT = 0;
+  function hud(dt: number, j: Jump | null) {
+    if (msgT > 0 && (msgT -= dt) <= 0) $('msg').classList.remove('on'); if ((hudT += dt) < .05) return; hudT = 0; const t = j ? j.t0 + j.t : clock, inAir = j && (j.phase === 'flight' || j.phase === 'inrun'), w = inAir ? j!.windNow : wind.mean(t), al = w.along, m = wind.mean(t);
+    $('wDir').textContent = Math.abs(al) < .15 ? 'Windstill' : al > 0 ? 'Aufwind' : 'Rückenwind'; $('wVal').textContent = num(Math.abs(al)); $('wCross').textContent = Math.abs(w.cross) < .3 ? 'kein Seitenwind' : `${num(Math.abs(w.cross))} m/s von ${w.cross > 0 ? 'links' : 'rechts'}`; const A = $('arrow'); A.style.transform = `rotate(${al >= 0 ? 208 : 28}deg) scale(${.45 + Math.min(.6, Math.abs(al) * .3)})`; A.setAttribute('class', al >= 0 ? 'head' : 'tail');
+    const [lo, hi] = corridor(weather), P = (v: number) => Math.max(0, Math.min(100, 50 + (v - weather.mean) / ((hi - lo) * 1.1) * 100)); $('corrOk').style.left = P(lo) + '%'; $('corrOk').style.width = P(hi) - P(lo) + '%'; $('corrNow').style.left = P(m.along) + '%'; $('wMeta').textContent = `${weather.name}, Luft ${num(weather.airTemp, 0)} °C, Schnee ${num(weather.snowTemp, 0)} °C`;
+    const L = stage === 'run' ? 'green' : light; if (L !== shownL) { shownL = L; document.querySelectorAll<HTMLElement>('.lamps i').forEach(i => i.classList.toggle('on', i.dataset.l === L)); } if (mode !== 'play' || !j) return;
+    const ct = stage === 'run' ? 'Sprung läuft' : light === 'red' ? 'Wind außerhalb des Korridors' : light === 'yellow' ? 'Gleich frei' : waved ? 'Trainer winkt, Sprung frei' : 'Korridor passt, auf den Trainer achten'; if ($('corrText').textContent !== ct) $('corrText').textContent = ct; const b = $('bGo') as HTMLButtonElement; b.disabled = light !== 'green'; b.textContent = light === 'green' ? `Los (${Math.max(0, Math.ceil(20 - greenT))})` : 'Warten';
+    $('spNow').textContent = num(j.speedKmh, j.phase === 'inrun' ? 1 : 0); if (j.phase !== 'inrun' && j.phase !== 'gate') $('spLab').textContent = 'Tempo';
+    if (j.phase === 'flight') { drawAtt(j); show('att', human && !j.landing); show('spDist', true); $('diLab').textContent = 'Weite'; $('spDist').querySelector('b')!.textContent = num(j.dist, 0); const near = human && !j.landing && j.phaseT > 1.2; show('bTele', near); show('bPara', near); $('bTele').style.background = j.timeToGround < LAND_LEAD + .35 ? 'var(--ok)' : ''; }
+  }
+
+  // ---- Ereignisse der Simulation
+  function events(j: Jump) {
+    for (const ev of j.events.splice(0)) {
+      if (ev === 'takeoff') { show('bJump', false); show('spOff', true); $('spOff').querySelector('b')!.textContent = num(j.speedKmh); snd.thump(.35, 150); if (human) { const t = j.timing; msg(t === null ? 'Absprung verpasst' : Math.abs(t) < .05 ? 'Perfekter Absprung' : t > 0 ? 'Etwas zu früh' : 'Etwas zu spät', 1.3); } moodT = .55; }
+      if (ev === 'touch' || ev === 'crash') { if (!j.fallen || j.fallT < .1) { snd.thump(ev === 'crash' ? .9 : .6, 70); cams.shake = ev === 'crash' ? 2.2 : 1; } if (j.phase === 'outrun' && j.phaseT < .1) { show('spLand', true); $('spLand').querySelector('b')!.textContent = num(Math.hypot(j.vs, j.vy) * 3.6); $('spDist').querySelector('b')!.textContent = num(Math.round(j.landW * 2) / 2); show('att', false); show('bTele', false); show('bPara', false); if (ev === 'touch') msg(`${num(Math.round(j.landW * 2) / 2)} m`, 2.4); view.mood = j.landW > 195 && ev === 'touch' ? 'cheer' : j.landW < 150 || ev === 'crash' ? 'sad' : ''; moodT = ev === 'crash' ? .15 : Math.min(1, .45 + (j.landW - 140) / 130); } if (ev === 'crash') msg(j.d > FALL_LINE && !j.fallen ? 'Sturz nach der Sturzlinie, zählt nicht' : 'Sturz', 2); }
+    }
+  }
+
+  /** Ruhiges Panorama hinter dem Menü: Blick vom Auslauf auf die Schanze, die Schanze steht rechts vom Menü. */
+  function menuCam() {
+    const c = e.camera, a = Math.sin(time * .05), W = innerWidth, H = innerHeight; c.position.set(58 + a * 16, groundY(330) + 20 + a * 5, -352); c.up.set(0, 1, 0); c.lookAt(0, groundY(190) + 26, -120); c.fov = 46; c.updateProjectionMatrix(); const side = W > 700 ? Math.min(210, W * .22) : 0; if (side) c.setViewOffset(W, H, -side, 0, W, H); fig.headVisible(true);
+  }
+
+  // ---- Hauptschleife
+  let prev = performance.now(), slow = 0, time = 0; const inset = new THREE.PerspectiveCamera(30, 1.5, .1, 9000), tmp = new THREE.Vector3(); let dropT = 0;
+  function tick(now: number) {
+    const raw = (now - prev) / 1000; prev = now; const dt = Math.min(.05, raw); requestAnimationFrame(tick); if (paused || document.hidden) return; time += dt;
+    // Auflösung an die Leistung anpassen
+    slow += (raw > .028 ? 1 : raw < .0185 ? -.35 : 0); slow = Math.max(-40, slow); if (slow > 45 && e.scale > .55) { e.scale = Math.max(.55, e.scale - .12); e.resize(); slow = 0; } else if (slow <= -40 && e.scale < 1) { e.scale = Math.min(1, e.scale + .06); e.resize(); slow = 0; }
+    const j = jump, auto = !human || demo; if (j && stage === 'bar') {
+      light = trafficLight(wind, j.t0 + j.t); if (light === 'green') { greenT += dt; if (!waved && greenT > waveAt) { waved = true; snd.beep(1300, .08, .06); if (human && !demo) msg('Trainer winkt ab', 1.4); } if (greenT > 20 && human && !demo) { greenT = 0; waved = false; msg('Zeit abgelaufen, neuer Versuch', 2); } } else if (greenT > 0 && !waved || light === 'red') { greenT = 0; waved = false; }
+      if (auto && waved && greenT > waveAt + cpuGo && light === 'green') { jump!.start(); stage = 'run'; snd.beep(990, .1, .08); }
+    }
+    wave += ((waved || stage === 'run' ? 1 : 0) - wave) * (1 - Math.exp(-dt * 11)); venue.setLight(stage === 'run' ? 'green' : light);
+    if (j && (stage === 'bar' || stage === 'run' || stage === 'gear')) {
+      budget += dt; const c = auto ? null : input.controls(dt); while (budget >= DT) { budget -= DT; j.step(auto ? autopilot(j, .35 + .6 * (ath.flight + ath.clean) / 200, ar, mem) : c!); if (c) c.jump = false; }
+      last = view.sync(j, dt); events(j); if (j.phase === 'flight') moodT = Math.max(moodT, .5 + Math.min(.5, j.dist / 300));
+      if (human && j.phase === 'inrun') { const t = j.timeToLip - PRESS_LEAD, k = 1 + Math.max(0, Math.min(1.1, t * .9)); $('jr').style.transform = `scale(${j.pressD !== null ? 1 : k * .6})`; $('bJump').classList.toggle('hot', Math.abs(t) < .09 && j.pressD === null); show('bJump', t < 1.6); }
+      if (j.phase === 'done' && (endT += dt) > (demo ? 2.5 : 1.1)) done();
+    } else if (stage === 'result' && replayT >= 0) {
+      const f = view.frameAt(replayT); if (f) { const slowmo = f.phase === 'inrun' && f.s > -14 || f.phase === 'flight' && f.s < 12 ? .3 : f.phase === 'flight' && f.h < 1.6 && f.ps > 1.5 || f.phase === 'outrun' && f.ps < .5 ? .28 : 1; const end = view.frames.at(-1)!.t; if (replayT < end) replayT += dt * slowmo; view.show(f, dt * slowmo); last = f; }
+    }
+    // Kamera
+    if (last) { fig.root.updateMatrixWorld(); if (mode === 'drone') { if (e.camera.view?.enabled) e.camera.clearViewOffset(); drone.update(input.axes(dt), input.look, dt, turbo || input.keys.has('ShiftLeft')); fig.headVisible(true); } else if (mode === 'menu') menuCam(); else { const m: CamMode = demo || stage === 'result' ? 'tv' : stage === 'gear' ? 'aussen' : cam; cams.update(m, last, fig, dt, time, weather.gust); const rs = stage === 'result' ? Math.min(.24, (document.querySelector<HTMLElement>('.res')?.offsetHeight ?? 0) / innerHeight / 2) : m === 'tv' && human && last.phase === 'flight' ? .11 : 0; if (rs) e.camera.setViewOffset(innerWidth, innerHeight, 0, rs * innerHeight, innerWidth, innerHeight); else if (e.camera.view?.enabled) e.camera.clearViewOffset(); cls('ich', m === 'ich' && mode === 'play'); } e.focus(tmp.set(last.x, last.y + .6, last.z), last.phase === 'flight' && last.h > 3 ? 7 : 4); }
+    // Trainer
+    coach.apply({ ...POSES.coach, torso: 88 + Math.sin(time * 1.4) * 1.5 }); coach.raiseRight(wave); venue.waveFlag(wave, coach.hand(tmp));
+    mood += (moodT - mood) * (1 - Math.exp(-dt * 2)); crowd.mood.value = mood; fx.update(dt); e.cloudDim = 1; hud(dt, j);
+    const cy = e.camera.position, near = Math.max(.12, Math.min(1, 1.25 - Math.hypot(cy.x, cy.y - groundY(250), cy.z + 250) / 330)); snd.update(mode === 'drone' ? drone.speedKmh / 5 : (last?.speed ?? 0) / 3.6 * (demo ? .3 : 1), last && (last.phase === 'inrun' || last.phase === 'outrun') && !demo ? 1 : 0, mood, near * (mode === 'menu' ? .4 : 1), weather.gust, weather.rain);
+    if (cam === 'ich' && mode === 'play' && weather.rain + weather.snow > .5 && stage !== 'result' && (dropT -= dt) < 0) { dropT = .22 + Math.random() * .4; const d = document.createElement('i'), s = 4 + Math.random() * 16; d.style.cssText = `left:${Math.random() * 100}%;top:${Math.random() * 100}%;width:${s}px;height:${s * 1.15}px;--d:${1 + Math.random() * 1.6}s`; d.onanimationend = () => d.remove(); $('lens').append(d); }
+    e.render(dt);
+    // Trainerbild, solange der Springer auf dem Balken sitzt
+    const coachOn = mode === 'play' && stage === 'bar'; show('coachTag', coachOn); if (coachOn) { const W = innerWidth, H = innerHeight, port = W < 641, w = Math.round(port ? 132 : Math.min(Math.max(W * .17, 142), 280)), h = Math.round(w / 1.5), x = 12, y = port ? 260 : 122; inset.position.copy(venue.coachPos).add(tmp.set(1.6, 1.9, 5.2)); inset.lookAt(venue.coachPos.x - .1, venue.coachPos.y + 1.35, venue.coachPos.z); const R = e.renderer; R.setScissorTest(true); R.setViewport(x, H - y - h, w, h); R.setScissor(x, H - y - h, w, h); const sm = R.shadowMap.autoUpdate; R.shadowMap.autoUpdate = false; R.render(e.scene, inset); R.shadowMap.autoUpdate = sm; R.setScissorTest(false); R.setViewport(0, 0, W, H); const t = $('coachTag'); t.style.left = x + 'px'; t.style.top = y + 'px'; }
+  }
+  await newRound(); progress(1, 'Fertig'); menu(); if (import.meta.env.DEV || location.hash === '#test') (window as any).game = { get jump() { return jump; }, get stage() { return stage; }, get mode() { return mode; }, get mood() { return mood; }, e, input, setCam, drone, save, applyWeather, makeWeather, rng, go, get last() { return lastRes; }, get light() { return light; }, get comp() { return comp; } };
+  requestAnimationFrame(t => { prev = t; tick(t); $('load').classList.add('off'); setTimeout(() => $('load').remove(), 700); });
+  if ('serviceWorker' in navigator && import.meta.env.PROD && /^https?:/.test(location.protocol)) navigator.serviceWorker.register('./sw.js').catch(() => { });
+}
+boot().catch(err => { console.error(err); $('loadText').textContent = 'Das Spiel konnte nicht starten. Dein Browser braucht WebGL 2. ' + (err?.message ?? ''); });

@@ -1,0 +1,41 @@
+<!DOCTYPE html><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+// Rendert Poly Haven "fir_tree_01" (CC0) verschneit in einen Impostor-Atlas (4 Ansichten x 3 Baeume), Albedo+Alpha und Normalen.
+import * as THREE from 'three';
+const TW=340,TH=1024,COLS=4,ROWS=3;
+const g=await (await fetch('/fir_tree_01_1k.gltf')).json();
+const bin=await (await fetch('/fir_tree_01.bin')).arrayBuffer();
+const acc=i=>{const a=g.accessors[i],v=g.bufferViews[a.bufferView],o=(v.byteOffset||0)+(a.byteOffset||0),n={SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type],C={5126:Float32Array,5125:Uint32Array,5123:Uint16Array}[a.componentType];return new THREE.BufferAttribute(new C(bin,o,a.count*n),n)};
+const tl=new THREE.TextureLoader(), tex=async(u,c)=>{const t=await tl.loadAsync(u);t.flipY=false;t.wrapS=t.wrapT=THREE.RepeatWrapping;if(c)t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t};
+const D='/textures/fir_tree_01_';
+const maps={bark:await tex(D+'bark_diff_1k.jpg',1),trunk:await tex(D+'trunk_a_diff_1k.jpg',1),twig:await tex(D+'twig_diff_1k.jpg',1),alpha:await tex('/textures/twig_alpha.png')};
+const R=new THREE.WebGLRenderer({antialias:false,alpha:true,preserveDrawingBuffer:true,premultipliedAlpha:false});
+R.setSize(TW*2,TH*2,false);R.outputColorSpace=THREE.LinearSRGBColorSpace;document.body.append(R.domElement);
+const mode={value:0};
+const mk=(twig,map)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,uniforms:{m:{value:map},a:{value:maps.alpha},mode},defines:twig?{TWIG:1}:{},
+vertexShader:`varying vec3 n,p;varying vec2 u;void main(){u=uv;p=position;n=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+fragmentShader:`varying vec3 n,p;varying vec2 u;uniform sampler2D m,a;uniform float mode;
+float h(vec3 q){return fract(sin(dot(q,vec3(12.99,78.23,37.7)))*43758.5);}
+float ns(vec3 q){vec3 i=floor(q),f=fract(q);f=f*f*(3.-2.*f);return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+1.),f.x),f.y),f.z);}
+void main(){vec3 c=texture2D(m,u).rgb;
+#ifdef TWIG
+if(texture2D(a,u).r<.35)discard;
+#endif
+vec3 N=normalize(n);if(N.y<0.&&!gl_FrontFacing)N=-N;
+float r=length(p.xz);
+float up=abs(N.y);float s=smoothstep(.36,.80,up*.75+ns(p*3.2)*.55+ns(p*11.)*.18-.18);
+#ifndef TWIG
+s*=.35;
+#endif
+float ao=mix(.42,1.,smoothstep(.1,2.4,r));
+c=mix(c*c*.0+c*.62,vec3(.90,.93,.97),s*.93)*ao;
+vec3 O=normalize(vec3(p.x,.55+r*.12,p.z));vec3 V=normalize(mix(O,vec3(N.x,abs(N.y),N.z),.35));
+V=mat3(viewMatrix)*V;
+gl_FragColor=mode<.5?vec4(pow(c,vec3(1./2.2)),1.):vec4(V*.5+.5,1.);}`});
+const scene=new THREE.Scene(),trees=[];
+for(const me of g.meshes){const G=new THREE.Group();for(const p of me.primitives){const b=new THREE.BufferGeometry();b.setAttribute('position',acc(p.attributes.POSITION));b.setAttribute('normal',acc(p.attributes.NORMAL));if(p.attributes.TEXCOORD_0!==undefined)b.setAttribute('uv',acc(p.attributes.TEXCOORD_0));b.setIndex(acc(p.indices));const n=g.materials[p.material].name;G.add(new THREE.Mesh(b,mk(/twig/.test(n),/twig/.test(n)?maps.twig:/trunk/.test(n)?maps.trunk:maps.bark)))}G.visible=false;scene.add(G);trees.push(G)}
+const HT=[19.2,14.4,14.9];
+window.shot=(t,k,md)=>{mode.value=md;trees.forEach((x,i)=>x.visible=i===t);const h=HT[t],w=h*TW/TH;const c=new THREE.OrthographicCamera(-w/2,w/2,h/2,-h/2,.1,100);
+ const a=k*Math.PI/2,e=.16;c.position.set(Math.sin(a)*Math.cos(e)*40,h/2+Math.sin(e)*40,Math.cos(a)*Math.cos(e)*40);c.lookAt(0,h/2,0);R.setClearColor(0,0);R.clear();R.render(scene,c);return R.domElement.toDataURL('image/png')};
+window.ready=1;
+</script>

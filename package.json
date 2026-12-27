@@ -1,0 +1,25 @@
+{
+  "name": "skischanze",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Skiflug-Simulator auf der Heini-Klopfer-Skiflugschanze Oberstdorf (PWA, WebGL)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "^6.0.1",
+    "@fontsource/barlow-condensed": "^6.0.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

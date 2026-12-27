@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Skiflug Oberstdorf</title>
+<meta name="claude:search" content="Skiflug-Simulator auf der Heini-Klopfer-Skiflugschanze in Oberstdorf, ein 3D-Sportspiel im Browser. Man springt mit zwei Touchpoints oder Tastatur aus Ich-, Außen- oder TV-Perspektive, wählt Anzug, Schuhe, Ski und Wachs passend zum Wetter und tritt im Wettkampf mit Punktrichtern, Windampel und Trainer an. Mit freiem Drohnenflug.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0a3f7d">
+<meta name="description" content="Skifliegen auf der Heini-Klopfer-Skiflugschanze: Wettkampf, Wetter, Material und freier Drohnenflug.">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+</head>
+<body data-mode="load">
+<canvas id="gl"></canvas>
+<div id="lens" aria-hidden="true"></div>
+
+<div id="load"><h1>Skiflug Oberstdorf</h1><p id="loadText">Schanze wird präpariert</p><div class="bar"><i id="loadBar"></i></div></div>
+
+<div id="hud" hidden>
+  <section class="who"><b id="hBib">1</b><div><strong id="hName"></strong><span id="hInfo"></span></div></section>
+  <section class="wx" aria-label="Wetter und Wind">
+    <svg viewBox="-50 -50 100 100" id="dial" aria-hidden="true"><circle r="46"/><path id="slopeLine" d="M-34 -18 34 18"/><g id="arrow"><path d="M-24 0H18M6 -11 20 0 6 11"/></g></svg>
+    <div class="wt"><strong id="wDir">Aufwind</strong><span><b id="wVal">0,0</b> m/s</span><small id="wCross"></small></div>
+    <div class="corr"><div class="track"><i id="corrOk"></i><u id="corrNow"></u></div><div class="lamps"><i data-l="red"></i><i data-l="yellow"></i><i data-l="green"></i></div><span id="corrText">Bitte warten</span></div>
+    <small id="wMeta"></small>
+  </section>
+  <section class="speed"><div><small id="spLab">Anlauf</small><b id="spNow">0</b><span>km/h</span></div><div id="spOff" hidden><small>Absprung</small><b></b></div><div id="spLand" hidden><small>Landung</small><b></b></div><div id="spDist" hidden><small id="diLab">Weite</small><b></b></div></section>
+  <section class="att" id="att" aria-label="Fluglage"><canvas id="attC" width="260" height="200"></canvas><span id="attT">Fluglage passt</span></section>
+  <p id="msg" role="status"></p>
+  <button id="bCam" class="chip">Kamera: Außen</button><button id="bPause" class="chip">Pause</button><button id="bSkip" class="chip" hidden>Überspringen</button>
+  <div id="coachTag" hidden>Trainer</div>
+  <div class="pad" id="padL"><div class="ring"><i class="knob"></i><em class="t">Spitzen hoch</em><em class="b">tief</em><em class="l">schmal</em><em class="r">V auf</em></div><span id="padLT">Füße</span></div>
+  <div class="pad" id="padR"><div class="ring"><i class="knob"></i><em class="t">vor</em><em class="b">zurück</em><em class="l">links</em><em class="r">rechts</em></div><span id="padRT">Körper</span></div>
+  <button id="bGo" class="act go">Los</button>
+  <button id="bJump" class="act jump" hidden><svg viewBox="0 0 100 100" aria-hidden="true"><circle r="46" cx="50" cy="50"/><circle id="jr" r="46" cx="50" cy="50"/></svg><span>Absprung</span></button>
+  <button id="bTele" class="act land" hidden>Telemark</button><button id="bPara" class="act land two" hidden>Beidbeinig</button>
+  <button id="bTurbo" class="act turbo" hidden>Schnell</button>
+</div>
+<main id="ui"></main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
