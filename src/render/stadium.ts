@@ -1,9 +1,9 @@
 /** Alles rund um Hang und Auslauf: Richterturm, Trainerpodest, Aufzug, Tribüne, Flutlicht, Netze, Kameratürme, Zielgebäude. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { H, HS, K, OUTRUN_END, distAt, groundY, halfWidth, mapS, mapW, slopeAt } from '../hill';
+import { H, OUTRUN_END, distAt, groundY, halfWidth, mapS, mapW, slopeAt } from '../hill';
 import { chalet } from './inrun';
-import { FONT, NOISE, sign, type Kit, type Mat } from './kit';
+import { NOISE, type Kit, type Mat } from './kit';
 
 type P2 = [number, number];
 /** Reihe von Fenstern oder Feldern als Band auf der Hangseite. */

@@ -7,7 +7,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer;border:0}
 :focus-visible{outline:3px solid var(--flag);outline-offset:2px}
 h1,h2,h3{font-family:var(--cond);font-weight:700;line-height:1.05;margin:0;text-wrap:balance}
 #lens{position:fixed;inset:0;pointer-events:none}
-body.ich #lens{box-shadow:inset 0 0 0 .8vmin rgba(9,11,15,.72),inset 0 0 8vmin .6vmin rgba(9,11,15,.3);border-radius:16vmin/20vmin}
+body.ich #lens{box-shadow:inset 0 0 9vmin 1.5vmin rgba(9,11,15,.5);border-radius:14vmin/18vmin;outline:20vmin solid rgba(9,11,15,.5);filter:blur(1.2vmin)}
 #load{position:fixed;inset:0;z-index:30;display:grid;align-content:center;justify-items:center;gap:10px;background:linear-gradient(#5e8fc4,#dfeaf4 62%,#fff);text-align:center;padding:24px;transition:opacity .6s}
 #load h1{font-size:clamp(38px,8vw,64px)}#load p{margin:0;color:var(--mut)}#load.off{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .6s,visibility 0s .6s}
 .bar{width:min(320px,70vw);height:6px;background:rgba(15,28,40,.14);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;width:4%;background:var(--red);transition:width .3s}

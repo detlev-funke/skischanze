@@ -51,14 +51,15 @@ Jeder Push auf `main` testet, baut und veröffentlicht das Spiel über den Workf
 
 Echt sind Hillsize, K-Punkt, Anlauflänge und -neigung, Tischneigung und -höhe, Aufsprungneigung, Lage und Ausrichtung sowie Gelände und Wald. Quellen: FIS-Zertifikate auf [skisprungschanzen.com](https://www.skisprungschanzen.com), [Wikipedia](https://de.wikipedia.org/wiki/Heini-Klopfer-Skiflugschanze) und OpenStreetMap. Das berechnete Profil trifft Höhe und Länge am K-Punkt der sechs neuen Schanzen auf wenige Dezimeter.
 
-Angenommen sind die Radien der Übergänge, das Aussehen der Bauten im Detail, die Wirkung des Materials und die genauen Stilabzüge. Die Namen der Computergegner sind erfunden. Weiter weg stehende Häuser sind zufällig auf bebaute Flächen verteilt. Das Spiel ist kein offizielles Produkt der Schanze oder eines Verbands.
+Angenommen sind die Radien der Übergänge, Details der Bauten (Bauform und Lage folgen den Vorbildern), die Wirkung des Materials und die genauen Stilabzüge. Die Namen der Computergegner sind erfunden. Weiter weg stehende Häuser sind zufällig auf bebaute Flächen verteilt. Das Spiel ist kein offizielles Produkt der Schanze oder eines Verbands.
 
 ## Daten und Lizenzen
 
 - Höhenmodell: [Terrain Tiles auf AWS](https://registry.opendata.aws/terrain-tiles/) (Tilezen Joerd; darin enthalten u. a. SRTM und EU-DEM, erstellt mit Mitteln der EU und Copernicus-Daten)
 - Wald und bebaute Flächen: © ESA WorldCover 2021, enthält veränderte Copernicus-Sentinel-Daten, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Lage der Bauten: © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright), ODbL
-- Himmel, Schnee, Beton, Fichten: [Poly Haven](https://polyhaven.com), CC0
+- Häuser nahe der Schanzen: Grundrisse © OpenStreetMap-Mitwirkende, weitere Häuser erzeugt
+- Himmel, Wolken, Schnee, Beton, Fichten: [Poly Haven](https://polyhaven.com), CC0
 - Figuren: aus [MakeHuman](http://www.makehumancommunity.org)-Daten, CC0
 - Schriften: Barlow und Barlow Condensed, SIL Open Font License
 - Bibliothek: three.js, MIT

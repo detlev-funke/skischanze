@@ -40,7 +40,7 @@ export class Terrain {
     }
     const w = distAt(s), hw = halfWidth(w) + 1.2, base = groundY(s), side = x < 0 ? this.banks.left : this.banks.right;
     const inBank = smooth(side.s0 - 14, side.s0, s) * (1 - smooth(side.s1, side.s1 + 14, s));
-    const e = ax - hw; if (e <= 0) return klopfer ? base - .3 : lerp(base - .3, nat, smooth(PROFILE_END - 2, PROFILE_END + 60, s));
+    const e = ax - hw; if (e <= 0) return lerp(base - .3, nat, smooth(PROFILE_END - 40, PROFILE_END + 60, s));
     const bank = base + lerp(Math.min(e, 6) * .12, smooth(1, 3, e) * (bankHeight(Math.min(e, side.width)) - .15), inBank);
     const wide = lerp(14, side.width, inBank), out = smooth(wide, wide + 34, e), end = smooth(PROFILE_END - 40, PROFILE_END + 60, s);
     return lerp(bank, nat, Math.max(out, end));
