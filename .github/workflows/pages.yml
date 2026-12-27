@@ -4,7 +4,7 @@ name: GitHub Pages
 on:
   push: { branches: [main] }
   workflow_dispatch:
-permissions: { contents: read, pages: write, id-token: write }
+permissions: { contents: read, pages: write, id-token: write, actions: read }
 concurrency: { group: pages, cancel-in-progress: true }
 jobs:
   build:
@@ -24,5 +24,15 @@ jobs:
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
     steps:
+      # Steht die Quelle noch auf "Deploy from a branch", veröffentlicht GitHub parallel den Rohquelltext.
+      # Darauf warten, damit das fertige Spiel zuletzt kommt.
+      - name: Auf die automatische Branch-Veröffentlichung warten
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          sleep 20
+          for i in $(seq 40); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=dynamic&per_page=20" --jq '[.workflow_runs[] | select(.status != "completed")] | length' || echo 0)
+            [ "$n" = 0 ] && break; echo "läuft noch ($n)"; sleep 10
+          done
       - id: d
         uses: actions/deploy-pages@v4
