@@ -34,6 +34,13 @@ export function inrunAt(d: number): P {
   const f = e - ARC1;
   return { s: s - f * Math.cos(GAMMA), y: y + f * Math.sin(GAMMA), a: GAMMA };
 }
+/** Wie inrunAt, aber zur waagerechten Lage s (s < 0). */
+export function inrunAtS(s: number): P {
+  const s1 = -TABLE_LEN * Math.cos(ALPHA), s2 = s1 - R1 * (Math.sin(GAMMA) - Math.sin(ALPHA)), y1 = TABLE_LEN * Math.sin(ALPHA);
+  if (s >= s1) return { s, y: -s * Math.tan(ALPHA), a: ALPHA };
+  if (s >= s2) { const a = Math.asin(Math.sin(ALPHA) + (s1 - s) / R1); return { s, y: y1 + R1 * (Math.cos(ALPHA) - Math.cos(a)), a }; }
+  return { s, y: y1 + R1 * (Math.cos(ALPHA) - Math.cos(GAMMA)) + (s2 - s) * Math.tan(GAMMA), a: GAMMA };
+}
 export const inrunCurvature = (d: number) => (d > TABLE_LEN && d < TABLE_LEN + ARC1 ? 1 / R1 : 0);
 
 // ---- Aufsprunghang: Gefällewinkel als Funktion der Bogenlänge (= gemessene Weite) ----

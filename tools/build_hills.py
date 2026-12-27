@@ -25,8 +25,9 @@ def grid(z, half, n, cs, m):
     g = (np.arange(n)/(n-1)*2-1)*half; X, S = np.meshgrid(g, g+cs); f = gaussian_filter((wc == 10).astype(np.float32), max(.7, half/n/8)); return heights(z, X, S, m), np.clip(wcs(f, *ll(X, S)), 0, 1)
 def save(name, h, f):
     q = np.clip(np.round((h+1000)*16), 0, 65535).astype(np.uint16); Image.fromarray(np.dstack([q >> 8, q & 255, (f*255).astype(np.uint8)]).astype(np.uint8)).save(f'{out}/{name}.png', optimize=True); print(name, round(h.min()), round(h.max()), round(f.mean(), 2), os.path.getsize(f'{out}/{name}.png')//1024, 'kB')
-h, f = grid(15, 1200, 448, 150, M15); save(hid+'_near', np.round(h*8)/8, f)
-h, f = grid(12, 20000, 768, 3000, M12); save(hid+'_far', np.round(h), np.round(f*32)/32)
+if not os.environ.get('NUR_ORT'):  # NUR_ORT=1 erneuert nur die Haeuser
+    h, f = grid(15, 1200, 448, 150, M15); save(hid+'_near', np.round(h*8)/8, f)
+    h, f = grid(12, 20000, 768, 3000, M12); save(hid+'_far', np.round(h), np.round(f*32)/32)
 # ---- Haeuser: OSM-Grundrisse nah, weiter weg zufaellig auf bebauten Flaechen (WorldCover)
 t = ET.parse(osm).getroot(); nd = {n.get('id'): (float(n.get('lat')), float(n.get('lon'))) for n in t.iter('node')}; H = []; cov = np.zeros((160, 160), bool)
 def loc(la, lo): e, n = (lo-lo0)*CL, (la-la0)*111180; return e*RE+n*RN, e*UE+n*UN
@@ -46,12 +47,27 @@ for w in t.iter('way'):
     A, a, (l, b), c = best; lv = tg.get('building:levels'); hgt = float(lv)*3 if lv and lv.replace('.', '').isdigit() else (3.2 if A < 60 else 6.2 if A < 450 else 9)
     H.append([c[0], c[1], l, b, a, hgt]); cov[min(159, max(0, int((c[1]+1000)/25))), min(159, max(0, int((c[0]+2000)/25)))] = True
 near = len(H); rg = np.random.default_rng(7); bu = gaussian_filter((wc == 50).astype(np.float32), 1.2)
-lim = 3600; G = 27
-gx = np.arange(-lim, lim, G); gs = np.arange(-900, lim, G); X, S = np.meshgrid(gx, gs); X = X+rg.uniform(-5, 5, X.shape); S = S+rg.uniform(-5, 5, X.shape); D = wcs(bu, *ll(X, S)); ob = np.array([nd[k] for k in nd]); o = np.array([loc(*x) for x in ob]); bx = (np.percentile(o[:, 0], 2), np.percentile(o[:, 0], 98), np.percentile(o[:, 1], 2), np.percentile(o[:, 1], 98))
-for x, s, d in zip(X.ravel(), S.ravel(), D.ravel()):
-    if d < .5 or rg.random() > d*.8 or (abs(x) < 80 and -200 < s < 480) or math.hypot(x, s) > lim: continue
-    i, j = int((s+1000)/25), int((x+2000)/25)
-    if bx[0] < x < bx[1] and bx[2] < s < bx[3]: continue   # dort liegen echte Grundrisse vor
-    a = .5*math.sin(x/420)+.4*math.cos(s/380)+rg.normal(0, .08)+(math.pi/2 if rg.random() < .5 else 0); big = rg.random() < .12; H.append([x, s, rg.uniform(20, 34) if big else rg.uniform(10, 16), rg.uniform(12, 16) if big else rg.uniform(8, 12), a, rg.uniform(10, 18) if big else rg.uniform(5.5, 9)])
+bd = t.find('bounds'); bd = [float(bd.get(k)) for k in ('minlat', 'maxlat', 'minlon', 'maxlon')]   # nur hier liegen echte Grundrisse vor
+def bebaut(x, s): return float(wcs(bu, *ll(np.array([x]), np.array([s])))[0])
+def frei(x, s): la, lo = ll(x, s); return not (bd[0] < la < bd[1] and bd[2] < lo < bd[3]) and not (abs(x) < 80 and -200 < s < 480) and math.hypot(x, s) < 3600
+if hid == 'innsbruck':  # geschlossene Blockraender aus Mietshaeusern, am Rand Einzelhaeuser
+    r0 = .12
+    for bu_ in np.arange(-3600, 3600, 92):
+        for bv in np.arange(-3600, 3600, 74):
+            W2, D2 = 33+rg.uniform(-5, 4), 26+rg.uniform(-4, 3); hb = rg.uniform(11.5, 15.5); cx, cs = bu_+rg.uniform(-3, 3), bv+rg.uniform(-3, 3); wx = 70*math.sin(cs/520)+26*math.sin(cs/170+2); wy = 60*math.sin(cx/610+1); r1 = r0-.13*math.cos(cs/520)+.09*math.cos(cx/610+1)+rg.normal(0, .02); cr, sr = math.cos(r1), math.sin(r1); px, ps = (cx+wx)*math.cos(r0)-(cs+wy)*math.sin(r0), (cx+wx)*math.sin(r0)+(cs+wy)*math.cos(r0); weit = math.hypot(px, ps) > 1250; d = bebaut(px, ps)
+            if d < .45 or ps < 200 or math.hypot(px, ps) > 3500: continue
+            dicht = rg.random() < 1.25-math.hypot(px+100, ps-1300)/2600
+            for (u0, v0, u1, v1) in ((-W2, -D2, W2, -D2), (W2, D2, -W2, D2), (W2, -D2+13, W2, D2-13), (-W2, D2-13, -W2, -D2+13)):
+                l = math.hypot(u1-u0, v1-v0); n = max(1, round(l/(34 if weit and dicht else 21)))
+                for i in range(n):
+                    if rg.random() < (.07 if dicht else .38): continue
+                    f = (i+.5)/n; u, v = u0+(u1-u0)*f, v0+(v1-v0)*f; x, s = px+u*cr-v*sr, ps+u*sr+v*cr
+                    if not frei(x, s) or bebaut(x, s) < .4: continue
+                    H.append([x, s, l/n+.1 if dicht else l/n*.62, 12.5 if dicht else 11, r1+math.atan2(v1-v0, u1-u0), (hb if dicht else 8)+rg.uniform(-1.2, 1.6)])
+else:
+    G = 27; gx = np.arange(-3600, 3600, G); gs = np.arange(-900, 3600, G); X, S = np.meshgrid(gx, gs); X = X+rg.uniform(-5, 5, X.shape); S = S+rg.uniform(-5, 5, X.shape); D = wcs(bu, *ll(X, S))
+    for x, s, d in zip(X.ravel(), S.ravel(), D.ravel()):
+        if d < .5 or rg.random() > d*.8 or not frei(x, s): continue
+        a = .5*math.sin(x/420)+.4*math.cos(s/380)+rg.normal(0, .08)+(math.pi/2 if rg.random() < .5 else 0); big = rg.random() < .12; H.append([x, s, rg.uniform(20, 34) if big else rg.uniform(10, 16), rg.uniform(12, 16) if big else rg.uniform(8, 12), a, rg.uniform(10, 18) if big else rg.uniform(5.5, 9)])
 H = np.array(H) if H else np.zeros((0, 6)); d = np.hypot(H[:, 0], H[:, 1]-150); H = H[np.argsort(d)][:5200]; y = np.where(np.maximum(abs(H[:, 0]), abs(H[:, 1]-150)) < 1100, heights(15, H[:, 0], H[:, 1], M15), heights(12, H[:, 0], H[:, 1], M12))
 Q = np.column_stack([H[:, 0]*2, H[:, 1]*2, y*8, H[:, 2]*8, H[:, 3]*8, (H[:, 4] % math.pi)*1000, H[:, 5]*16]); np.clip(np.round(Q), -32768, 32767).astype('<i2').tofile(f'{out}/{hid}_town.bin'); print(hid, 'Haeuser', near, 'OSM,', len(H), 'gesamt', os.path.getsize(f'{out}/{hid}_town.bin')//1024, 'kB')
